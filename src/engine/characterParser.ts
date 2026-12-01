@@ -418,17 +418,27 @@ export function parseCharacterDescription(
     suggestedAgeText = 'Trưởng thành';
   }
 
-  // 4. Art Style
+  // 4. Art Style (supports 9 distinct visual design styles)
   let artStyle: ArtStyle = preferredArtStyle || 'anime';
   if (!preferredArtStyle) {
-    if (matchAny(text, stripped, ['thủy mặc', 'cổ trang', 'tiên hiệp', 'kiếm hiệp', 'hán phục', 'giang hồ', 'tu tiên', 'áo dài', 'ink wash', 'wuxia', 'xianxia'], hits)) {
+    if (matchAny(text, stripped, ['người que', 'stickman', 'stick figure', 'vẽ que', 'nét que'], hits)) {
+      artStyle = 'stickman';
+    } else if (matchAny(text, stripped, ['3d', 'hoạt hình 3d', 'pixar', 'disney 3d', 'blender', 'cgi', 'mô hình 3d'], hits)) {
+      artStyle = 'style_3d';
+    } else if (matchAny(text, stripped, ['chibi', 'nhí nhảnh', 'đầu to', 'siêu dễ thương', 'kawaii'], hits)) {
+      artStyle = 'chibi';
+    } else if (matchAny(text, stripped, ['pixel', 'pixel art', '8-bit', '16-bit', 'retro game', 'điểm ảnh'], hits)) {
+      artStyle = 'pixel_art';
+    } else if (matchAny(text, stripped, ['manga', 'truyện tranh đen trắng', 'đen trắng', 'nhật bản đen trắng', 'screentone'], hits)) {
+      artStyle = 'manga';
+    } else if (matchAny(text, stripped, ['2d animation', 'hoạt hình 2d', 'hoạt hình', 'cartoon', 'phim hoạt hình', 'vector 2d'], hits)) {
+      artStyle = 'animation_2d';
+    } else if (matchAny(text, stripped, ['thủy mặc', 'cổ trang', 'tiên hiệp', 'kiếm hiệp', 'hán phục', 'giang hồ', 'tu tiên', 'áo dài', 'ink wash', 'wuxia', 'xianxia'], hits)) {
       artStyle = 'ink_wash';
     } else if (matchAny(text, stripped, ['sơn dầu', 'kỳ ảo', 'fantasy', 'ma pháp', 'pháp sư', 'rồng', 'hiệp sĩ', 'hoàng gia', 'quý tộc', 'medieval', 'oil painting'], hits)) {
       artStyle = 'fantasy_oil';
-    } else if (matchAny(text, stripped, ['truyện tranh', 'comic', 'manhwa', 'manga', 'webtoon'], hits)) {
-      artStyle = 'comic';
-    } else if (matchAny(text, stripped, ['hiện đại', 'điện ảnh', 'chân thực', 'tả thực', 'trinh thám', 'đời thường', 'realistic', 'editorial', 'cinematic'], hits)) {
-      artStyle = 'modern_editorial';
+    } else if (matchAny(text, stripped, ['anime', 'light novel', 'hoạt hình nhật'], hits)) {
+      artStyle = 'anime';
     }
   }
 
@@ -902,11 +912,15 @@ export function parseCharacterDescription(
 
 export function buildAIArtPrompt(traits: CharacterVisualTraits, rawDescription = ''): string {
   const styleDesc: Record<ArtStyle, string> = {
-    anime: 'high quality anime light novel character illustration, crisp lineart, cel shading, luminous eyes',
-    ink_wash: 'traditional East Asian gufeng ink wash watercolor illustration, delicate brushwork, ethereal atmosphere',
+    anime: 'high quality Japanese anime light novel character illustration, crisp lineart, cel shading, luminous eyes',
+    manga: 'authentic Japanese black and white ink manga illustration, G-pen linework, halftone screentones, dramatic monochrome contrast, speedlines',
+    animation_2d: 'vibrant modern 2D animation character design sheet, bold clean cartoon outlines, expressive cel-shaded animation style',
+    style_3d: 'stylized 3D CGI character render, Pixar and Disney animated film quality, soft subsurface scattering, volumetric rim lighting, Octane Blender 3D',
+    stickman: 'charming hand-drawn stick figure character illustration on notebook paper, expressive minimalist stickman cartoon with colorful outfit accents',
+    chibi: 'adorable super-deformed chibi anime sticker illustration, big sparkling eyes, cute round proportions, bold white die-cut outline',
+    pixel_art: 'crisp 16-bit retro JRPG pixel art character portrait, clean pixel clusters, dithering shading, nostalgic console RPG aesthetic',
+    ink_wash: 'traditional East Asian gufeng ink wash watercolor illustration on rice paper, delicate brushwork, ethereal atmosphere',
     fantasy_oil: 'masterpiece fantasy digital oil painting, rich painterly lighting, dramatic chiaroscuro, artstation quality',
-    modern_editorial: 'semi-realistic editorial character portrait, soft cinematic studio lighting, fine detail',
-    comic: 'modern webtoon manhwa character illustration, vibrant colors, expressive linework',
   };
 
   const genderAge: Record<Gender, Record<AgeGroup, string>> = {

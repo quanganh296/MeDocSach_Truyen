@@ -5,7 +5,7 @@ import type { AppSettings, StudioDatabase } from '../shared/types.js';
 
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
-const DB_FILE = path.join(DATA_DIR, 'studio-db.json');
+const WORKSPACES_DIR = path.join(DATA_DIR, 'workspaces');
 
 export const DEFAULT_SETTINGS: AppSettings = {
   aiProvider: 'none',
@@ -30,17 +30,26 @@ export function ensureStorageDirs(): void {
   if (!fs.existsSync(UPLOADS_DIR)) {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   }
+  if (!fs.existsSync(WORKSPACES_DIR)) {
+    fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
+  }
 }
 
-export function readDatabase(): StudioDatabase {
+function getDbFilePath(ownerKey: string): string {
+  const safeKey = ownerKey.replace(/[^a-zA-Z0-9_-]/g, '_') || 'guest';
+  return path.join(WORKSPACES_DIR, `${safeKey}.json`);
+}
+
+export function readDatabase(ownerKey = 'guest'): StudioDatabase {
   ensureStorageDirs();
-  if (!fs.existsSync(DB_FILE)) {
+  const dbFile = getDbFilePath(ownerKey);
+  if (!fs.existsSync(dbFile)) {
     const empty = createEmptyDatabase();
-    writeDatabase(empty);
+    writeDatabase(empty, ownerKey);
     return empty;
   }
   try {
-    const raw = fs.readFileSync(DB_FILE, 'utf-8');
+    const raw = fs.readFileSync(dbFile, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<StudioDatabase>;
     return {
       works: Array.isArray(parsed.works) ? parsed.works : [],
@@ -52,16 +61,17 @@ export function readDatabase(): StudioDatabase {
     };
   } catch {
     const empty = createEmptyDatabase();
-    writeDatabase(empty);
+    writeDatabase(empty, ownerKey);
     return empty;
   }
 }
 
-export function writeDatabase(db: StudioDatabase): void {
+export function writeDatabase(db: StudioDatabase, ownerKey = 'guest'): void {
   ensureStorageDirs();
-  const tempFile = `${DB_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const dbFile = getDbFilePath(ownerKey);
+  const tempFile = `${dbFile}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tempFile, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tempFile, DB_FILE);
+  fs.renameSync(tempFile, dbFile);
 }
 
 export function saveBase64Image(base64Data: string, prefix = 'char'): string {
@@ -91,4 +101,3 @@ export function saveBufferImage(buffer: Buffer, ext = 'png', prefix = 'ai-char')
 export function generateId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }
-

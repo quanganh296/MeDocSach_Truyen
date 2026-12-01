@@ -1,16 +1,20 @@
 import type {
   AIProvider,
   AppSettings,
+  AuthResponse,
   Chapter,
   CharacterProfile,
   StudioDatabase,
+  UserPublic,
   Work,
 } from '../shared/types';
 
-const IDB_NAME = 'muc_va_trang_studio_v1';
+const IDB_NAME = 'muc_va_trang_studio_v2';
 const IDB_STORE = 'kv';
-const IDB_KEY = 'database';
-const LS_FALLBACK_KEY = 'muc_va_trang_studio_fallback_v1';
+const ACCOUNTS_KEY = 'accounts_v1';
+const SESSIONS_KEY = 'sessions_v1';
+const TOKEN_STORAGE_KEY = 'muc_va_trang_auth_token';
+const GUEST_MODE_KEY = 'muc_va_trang_guest_mode';
 
 const DEFAULT_SETTINGS: AppSettings = {
   aiProvider: 'none',
@@ -19,6 +23,16 @@ const DEFAULT_SETTINGS: AppSettings = {
   editorFontSize: 18,
   editorLineHeight: 1.85,
 };
+
+interface BrowserAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  penName?: string;
+  salt: string;
+  passwordHash: string;
+  createdAt: string;
+}
 
 function createEmptyDb(): StudioDatabase {
   return {
@@ -33,6 +47,33 @@ function genId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
+function randomHex(bytes = 16): string {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const arr = new Uint8Array(bytes);
+    crypto.getRandomValues(arr);
+    return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Array.from({ length: bytes * 2 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+}
+
+async function hashPasswordBrowser(password: string, salt: string): Promise<string> {
+  const payload = `${salt}:${password}:mucvatrang`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(payload);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback deterministic hash if subtle crypto is unavailable
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 function countWordsFromHtml(html: string): number {
   const text = html
     .replace(/<[^>]+>/g, ' ')
@@ -43,7 +84,45 @@ function countWordsFromHtml(html: string): number {
   return text.split(' ').filter(Boolean).length;
 }
 
-// Detect whether the local Node/Express backend is reachable; otherwise run seamlessly in browser IndexedDB mode (for GitHub Pages / static hosting)
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      localStorage.removeItem(GUEST_MODE_KEY);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function isGuestModeActive(): boolean {
+  try {
+    return localStorage.getItem(GUEST_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setGuestModeActive(active: boolean): void {
+  try {
+    if (active) localStorage.setItem(GUEST_MODE_KEY, '1');
+    else localStorage.removeItem(GUEST_MODE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+// Detect whether Express backend is running or if hosted statically (e.g. GitHub Pages)
 let backendMode: 'unknown' | 'server' | 'browser' = 'unknown';
 
 function isLikelyStaticHost(): boolean {
@@ -61,20 +140,19 @@ async function detectBackendMode(): Promise<'server' | 'browser'> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 1800);
-    const res = await fetch('/api/state', { signal: controller.signal });
+    const res = await fetch('/api/auth/me', { signal: controller.signal });
     window.clearTimeout(timer);
     if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
       backendMode = 'server';
       return backendMode;
     }
   } catch {
-    // No backend server running -> fall back seamlessly to browser storage
+    // fallback to browser IndexedDB mode
   }
   backendMode = 'browser';
   return backendMode;
 }
 
-// IndexedDB helper for large stories, novels, cover images, and character portraits
 function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, 1);
@@ -89,65 +167,95 @@ function openIdb(): Promise<IDBDatabase> {
   });
 }
 
-async function readBrowserDb(): Promise<StudioDatabase> {
+async function idbGet<T>(key: string): Promise<T | undefined> {
   try {
     const idb = await openIdb();
-    const data = await new Promise<Partial<StudioDatabase> | undefined>((resolve, reject) => {
+    const val = await new Promise<T | undefined>((resolve, reject) => {
       const tx = idb.transaction(IDB_STORE, 'readonly');
-      const store = tx.objectStore(IDB_STORE);
-      const req = store.get(IDB_KEY);
-      req.onsuccess = () => resolve(req.result as Partial<StudioDatabase> | undefined);
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result as T | undefined);
       req.onerror = () => reject(req.error);
     });
     idb.close();
-    if (data) {
-      return {
-        works: Array.isArray(data.works) ? data.works : [],
-        characters: Array.isArray(data.characters) ? data.characters : [],
-        settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
-      };
-    }
+    return val;
   } catch {
     try {
-      const raw = localStorage.getItem(LS_FALLBACK_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<StudioDatabase>;
-        return {
-          works: Array.isArray(parsed.works) ? parsed.works : [],
-          characters: Array.isArray(parsed.characters) ? parsed.characters : [],
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
-        };
-      }
+      const raw = localStorage.getItem(`mvt_fb_${key}`);
+      return raw ? (JSON.parse(raw) as T) : undefined;
     } catch {
-      // ignore storage errors
+      return undefined;
     }
   }
-  return createEmptyDb();
 }
 
-async function writeBrowserDb(db: StudioDatabase): Promise<void> {
+async function idbSet<T>(key: string, value: T): Promise<void> {
   try {
     const idb = await openIdb();
     await new Promise<void>((resolve, reject) => {
       const tx = idb.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(db, IDB_KEY);
+      tx.objectStore(IDB_STORE).put(value, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
     idb.close();
   } catch {
-    try {
-      localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(db));
-    } catch {
-      throw new Error('Không thể lưu dữ liệu vào trình duyệt (hết dung lượng lưu trữ).');
-    }
+    localStorage.setItem(`mvt_fb_${key}`, JSON.stringify(value));
   }
 }
 
+async function getBrowserCurrentUser(): Promise<UserPublic | null> {
+  const token = getStoredToken();
+  if (!token) return null;
+  const sessions = (await idbGet<Record<string, string>>(SESSIONS_KEY)) ?? {};
+  const userId = sessions[token];
+  if (!userId) return null;
+  const accounts = (await idbGet<BrowserAccount[]>(ACCOUNTS_KEY)) ?? [];
+  const found = accounts.find((a) => a.id === userId);
+  if (!found) return null;
+  return {
+    id: found.id,
+    username: found.username,
+    displayName: found.displayName,
+    penName: found.penName,
+    createdAt: found.createdAt,
+  };
+}
+
+async function getBrowserWorkspaceKey(): Promise<string> {
+  const user = await getBrowserCurrentUser();
+  return user ? `workspace_${user.id}` : 'workspace_guest';
+}
+
+async function readBrowserDb(): Promise<StudioDatabase> {
+  const wsKey = await getBrowserWorkspaceKey();
+  const data = await idbGet<Partial<StudioDatabase>>(wsKey);
+  if (data) {
+    return {
+      works: Array.isArray(data.works) ? data.works : [],
+      characters: Array.isArray(data.characters) ? data.characters : [],
+      settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
+    };
+  }
+  return createEmptyDb();
+}
+
+async function writeBrowserDb(db: StudioDatabase): Promise<void> {
+  const wsKey = await getBrowserWorkspaceKey();
+  await idbSet(wsKey, db);
+}
+
 async function serverRequest<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) ?? {}),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers,
   });
   if (!res.ok) {
     let message = `Lỗi máy chủ (${res.status})`;
@@ -210,9 +318,7 @@ async function generateAIImageInBrowser(
         generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
       }),
     });
-    if (!res.ok) {
-      throw new Error(`Gemini API lỗi (${res.status}). Kiểm tra lại khóa API của bạn.`);
-    }
+    if (!res.ok) throw new Error(`Gemini API lỗi (${res.status}). Kiểm tra lại khóa API.`);
     const data = (await res.json()) as {
       candidates?: Array<{
         content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
@@ -273,11 +379,153 @@ async function generateAIImageInBrowser(
   }
 
   throw new Error(
-    'Chế độ Stable Diffusion cục bộ cần chạy bản máy chủ local (npm run dev). Trên bản web tĩnh hãy chọn Pollinations, Gemini, OpenAI hoặc HuggingFace.'
+    'Chế độ Stable Diffusion cục bộ cần chạy bản máy chủ local (npm run dev). Trên web tĩnh hãy chọn Pollinations, Gemini, OpenAI hoặc HuggingFace.'
   );
 }
 
 export const api = {
+  // --- AUTH ---
+  getCurrentUser: async (): Promise<UserPublic | null> => {
+    const mode = await detectBackendMode();
+    if (mode === 'server') {
+      const res = await serverRequest<{ user: UserPublic | null }>('/api/auth/me');
+      if (!res.user && getStoredToken()) setStoredToken(null);
+      return res.user;
+    }
+    const user = await getBrowserCurrentUser();
+    if (!user && getStoredToken()) setStoredToken(null);
+    return user;
+  },
+
+  register: async (input: {
+    username: string;
+    displayName: string;
+    password: string;
+  }): Promise<AuthResponse> => {
+    const mode = await detectBackendMode();
+    if (mode === 'server') {
+      const res = await serverRequest<AuthResponse>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      setStoredToken(res.token);
+      return res;
+    }
+
+    const username = input.username.trim().toLowerCase();
+    const displayName = input.displayName.trim();
+    const password = input.password;
+    if (!username || username.length < 3) {
+      throw new Error('Tên đăng nhập hoặc email phải có ít nhất 3 ký tự.');
+    }
+    if (!displayName) {
+      throw new Error('Vui lòng nhập bút danh hoặc tên hiển thị.');
+    }
+    if (!password || password.length < 6) {
+      throw new Error('Mật khẩu phải có ít nhất 6 ký tự.');
+    }
+
+    const accounts = (await idbGet<BrowserAccount[]>(ACCOUNTS_KEY)) ?? [];
+    if (accounts.some((a) => a.username === username)) {
+      throw new Error('Tên đăng nhập / email này đã được đăng ký.');
+    }
+
+    const salt = randomHex(16);
+    const passwordHash = await hashPasswordBrowser(password, salt);
+    const newAccount: BrowserAccount = {
+      id: genId('usr'),
+      username,
+      displayName,
+      salt,
+      passwordHash,
+      createdAt: new Date().toISOString(),
+    };
+    const token = randomHex(24);
+    const sessions = (await idbGet<Record<string, string>>(SESSIONS_KEY)) ?? {};
+    accounts.push(newAccount);
+    sessions[token] = newAccount.id;
+    await idbSet(ACCOUNTS_KEY, accounts);
+    await idbSet(SESSIONS_KEY, sessions);
+    setStoredToken(token);
+
+    // Ensure brand-new user starts with a completely empty bookshelf & character vault
+    await idbSet(`workspace_${newAccount.id}`, createEmptyDb());
+
+    return {
+      user: {
+        id: newAccount.id,
+        username: newAccount.username,
+        displayName: newAccount.displayName,
+        createdAt: newAccount.createdAt,
+      },
+      token,
+    };
+  },
+
+  login: async (input: { username: string; password: string }): Promise<AuthResponse> => {
+    const mode = await detectBackendMode();
+    if (mode === 'server') {
+      const res = await serverRequest<AuthResponse>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      setStoredToken(res.token);
+      return res;
+    }
+
+    const username = input.username.trim().toLowerCase();
+    const password = input.password;
+    if (!username || !password) {
+      throw new Error('Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.');
+    }
+
+    const accounts = (await idbGet<BrowserAccount[]>(ACCOUNTS_KEY)) ?? [];
+    const found = accounts.find((a) => a.username === username);
+    if (!found) {
+      throw new Error('Tên đăng nhập hoặc mật khẩu không chính xác.');
+    }
+    const candidateHash = await hashPasswordBrowser(password, found.salt);
+    if (candidateHash !== found.passwordHash) {
+      throw new Error('Tên đăng nhập hoặc mật khẩu không chính xác.');
+    }
+
+    const token = randomHex(24);
+    const sessions = (await idbGet<Record<string, string>>(SESSIONS_KEY)) ?? {};
+    sessions[token] = found.id;
+    await idbSet(SESSIONS_KEY, sessions);
+    setStoredToken(token);
+
+    return {
+      user: {
+        id: found.id,
+        username: found.username,
+        displayName: found.displayName,
+        penName: found.penName,
+        createdAt: found.createdAt,
+      },
+      token,
+    };
+  },
+
+  logout: async (): Promise<void> => {
+    const mode = await detectBackendMode();
+    const token = getStoredToken();
+    if (mode === 'server') {
+      try {
+        await serverRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+      } catch {
+        // ignore network error on logout
+      }
+    } else if (token) {
+      const sessions = (await idbGet<Record<string, string>>(SESSIONS_KEY)) ?? {};
+      delete sessions[token];
+      await idbSet(SESSIONS_KEY, sessions);
+    }
+    setStoredToken(null);
+    setGuestModeActive(false);
+  },
+
+  // --- STUDIO STATE ---
   getState: async (): Promise<StudioDatabase> => {
     const mode = await detectBackendMode();
     if (mode === 'server') return serverRequest<StudioDatabase>('/api/state');
@@ -578,7 +826,6 @@ export const api = {
         body: JSON.stringify({ dataUrl, prefix }),
       });
     }
-    // In static browser mode, store dataUrl directly inside IndexedDB
     return { imageUrl: dataUrl };
   },
 

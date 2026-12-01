@@ -50,6 +50,7 @@ import {
   ACCESSORY_LABELS,
   AGE_LABELS,
   ART_STYLE_LABELS,
+  ART_STYLE_META,
   ATMOSPHERE_LABELS,
   BANGS_LABELS,
   EXPRESSION_LABELS,
@@ -436,38 +437,58 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
               className="w-full p-4 rounded-xl border border-stone-300 bg-[#fcfbf9] text-stone-900 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-600/25 focus:border-amber-700 transition"
             />
 
-            {/* Art Style Selector */}
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-stone-600">Phong cách thể hiện</div>
-              <div className="flex flex-wrap gap-2">
+            {/* Rich Visual Art Style Selector Gallery (9 distinct styles!) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-stone-700">
+                  Phong cách thiết kế nhân vật (9 phong cách)
+                </div>
                 <button
                   type="button"
                   onClick={() => setArtStylePreference('auto')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
                     artStylePreference === 'auto'
-                      ? 'bg-stone-900 text-white border-stone-900'
+                      ? 'bg-stone-900 text-amber-50 border-stone-900'
                       : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
                   }`}
                 >
-                  Tự động theo mô tả
+                  Tự động nhận diện theo mô tả
                 </button>
-                {(Object.keys(ART_STYLE_LABELS) as ArtStyle[]).map((styleKey) => (
-                  <button
-                    key={styleKey}
-                    type="button"
-                    onClick={() => {
-                      setArtStylePreference(styleKey);
-                      if (traits) updateTrait('artStyle', styleKey);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                      artStylePreference === styleKey
-                        ? 'bg-amber-700 text-white border-amber-700'
-                        : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
-                    }`}
-                  >
-                    {ART_STYLE_LABELS[styleKey]}
-                  </button>
-                ))}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {ART_STYLE_META.map((style) => {
+                  const isSelected =
+                    artStylePreference === style.id ||
+                    (artStylePreference === 'auto' && traits?.artStyle === style.id);
+                  return (
+                    <button
+                      key={style.id}
+                      type="button"
+                      onClick={() => {
+                        setArtStylePreference(style.id);
+                        if (traits) updateTrait('artStyle', style.id);
+                      }}
+                      className={`group p-2.5 rounded-xl border text-left transition flex flex-col gap-1 ${
+                        isSelected
+                          ? 'border-amber-700 bg-amber-50/70 ring-1 ring-amber-600/30 shadow-2xs'
+                          : 'border-stone-200 bg-white hover:border-stone-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-semibold text-stone-900">{style.name}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-gradient-to-r ${style.swatch}`}
+                        >
+                          {style.badge}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-stone-500 leading-snug line-clamp-2">
+                        {style.tagline}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1084,6 +1105,28 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
             {/* Portrait Mode Switcher & Export Tools */}
             {traits && (
               <div className="space-y-3">
+                {/* Instant Quick-Switch Style Strip right beneath portrait */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {ART_STYLE_META.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setArtStylePreference(s.id);
+                        updateTrait('artStyle', s.id);
+                        setPortraitMode('studio');
+                      }}
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
+                        traits.artStyle === s.id && portraitMode === 'studio'
+                          ? 'bg-stone-900 text-amber-50 border-stone-900'
+                          : 'bg-stone-50 text-stone-600 border-stone-200 hover:border-amber-700'
+                      }`}
+                    >
+                      {s.name}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex rounded-lg border border-stone-200 p-0.5 text-xs">
                     <button

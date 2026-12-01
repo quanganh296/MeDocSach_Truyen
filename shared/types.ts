@@ -2,6 +2,19 @@ export type WorkType = 'novel' | 'short_story';
 export type WorkStatus = 'draft' | 'writing' | 'completed';
 export type ChapterStatus = 'draft' | 'revised' | 'final';
 
+export interface UserPublic {
+  id: string;
+  username: string;
+  displayName: string;
+  penName?: string;
+  createdAt: string;
+}
+
+export interface AuthResponse {
+  user: UserPublic;
+  token: string;
+}
+
 export interface Chapter {
   id: string;
   title: string;
@@ -32,7 +45,16 @@ export interface Work {
 
 export type Gender = 'female' | 'male' | 'androgynous';
 export type AgeGroup = 'child' | 'teen' | 'young_adult' | 'adult' | 'elder';
-export type ArtStyle = 'anime' | 'ink_wash' | 'fantasy_oil' | 'modern_editorial' | 'comic';
+export type ArtStyle =
+  | 'anime'
+  | 'manga'
+  | 'animation_2d'
+  | 'style_3d'
+  | 'stickman'
+  | 'chibi'
+  | 'pixel_art'
+  | 'ink_wash'
+  | 'fantasy_oil';
 export type FaceShape = 'soft' | 'sharp' | 'oval' | 'round' | 'angular';
 
 export type HairStyle =
@@ -210,4 +232,3 @@ export interface StudioDatabase {
   characters: CharacterProfile[];
   settings: AppSettings;
 }
-

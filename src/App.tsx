@@ -1,12 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, Feather, Plus, Settings, Sparkles } from 'lucide-react';
-import type { AppSettings, CharacterProfile, StudioDatabase, Work } from '../shared/types';
-import { api } from './api';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BookOpen, Feather, LogIn, LogOut, Plus, Settings, Sparkles } from 'lucide-react';
+import type {
+  AppSettings,
+  CharacterProfile,
+  StudioDatabase,
+  UserPublic,
+  Work,
+} from '../shared/types';
+import { api, isGuestModeActive, setGuestModeActive } from './api';
 import { LibraryView } from './components/LibraryView';
 import { CreateWorkModal } from './components/CreateWorkModal';
 import { WritingStudio } from './components/WritingStudio';
 import { CharacterStudio } from './components/CharacterStudio';
 import { SettingsModal } from './components/SettingsModal';
+import { AuthView } from './components/AuthView';
 
 type ViewMode = 'library' | 'editor' | 'characters';
 
@@ -19,6 +26,11 @@ const INITIAL_SETTINGS: AppSettings = {
 };
 
 export const App: React.FC = () => {
+  const [user, setUser] = useState<UserPublic | null>(null);
+  const [guestMode, setGuestMode] = useState<boolean>(isGuestModeActive());
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authModalTab, setAuthModalTab] = useState<'login' | 'register' | null>(null);
+
   const [works, setWorks] = useState<Work[]>([]);
   const [characters, setCharacters] = useState<CharacterProfile[]>([]);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
@@ -34,7 +46,7 @@ export const App: React.FC = () => {
   const [editingWorkModalTarget, setEditingWorkModalTarget] = useState<Work | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
 
-  const loadAll = async () => {
+  const loadWorkspaceData = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
@@ -46,16 +58,66 @@ export const App: React.FC = () => {
       setLoadError(
         err instanceof Error
           ? err.message
-          : 'Không thể kết nối máy chủ lưu trữ. Hãy kiểm tra server đang chạy.'
+          : 'Không thể tải dữ liệu không gian sáng tác.'
       );
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void loadAll();
-  }, []);
+    let active = true;
+    (async () => {
+      setAuthChecking(true);
+      try {
+        const currentUser = await api.getCurrentUser();
+        if (!active) return;
+        setUser(currentUser);
+        if (currentUser || isGuestModeActive()) {
+          await loadWorkspaceData();
+        } else {
+          setLoading(false);
+        }
+      } catch {
+        if (!active) return;
+        setUser(null);
+        setLoading(false);
+      } finally {
+        if (active) setAuthChecking(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadWorkspaceData]);
+
+  const handleAuthSuccess = async (loggedInUser: UserPublic) => {
+    setUser(loggedInUser);
+    setGuestMode(false);
+    setGuestModeActive(false);
+    setAuthModalTab(null);
+    setActiveWorkId(null);
+    setView('library');
+    await loadWorkspaceData();
+  };
+
+  const handleContinueAsGuest = async () => {
+    setGuestMode(true);
+    setGuestModeActive(true);
+    setActiveWorkId(null);
+    setView('library');
+    await loadWorkspaceData();
+  };
+
+  const handleLogout = async () => {
+    await api.logout();
+    setUser(null);
+    setGuestMode(false);
+    setWorks([]);
+    setCharacters([]);
+    setActiveWorkId(null);
+    setView('library');
+  };
 
   const activeWork = works.find((w) => w.id === activeWorkId) ?? null;
 
@@ -110,6 +172,24 @@ export const App: React.FC = () => {
     setView('library');
   };
 
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#faf8f5] flex items-center justify-center text-sm text-stone-500">
+        Đang khởi động không gian sáng tác...
+      </div>
+    );
+  }
+
+  // Show clean Login / Register screen when not signed in and not in Guest mode
+  if (!user && !guestMode) {
+    return (
+      <AuthView
+        onSuccess={(u) => void handleAuthSuccess(u)}
+        onContinueAsGuest={() => void handleContinueAsGuest()}
+      />
+    );
+  }
+
   // Fullscreen Writing Studio mode
   if (view === 'editor' && activeWork) {
     return (
@@ -151,11 +231,13 @@ export const App: React.FC = () => {
     );
   }
 
+  const authorInitial = (user?.displayName || 'K').trim().charAt(0).toUpperCase();
+
   return (
     <div className="min-h-screen bg-[#faf8f5] text-stone-900 paper-texture flex flex-col">
       {/* Main Studio Navigation Header */}
       <header className="sticky top-0 z-30 bg-[#faf8f5]/90 backdrop-blur-md border-b border-stone-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand */}
           <button
             type="button"
@@ -164,7 +246,7 @@ export const App: React.FC = () => {
               setCharStudioEditTarget(null);
               setView('library');
             }}
-            className="flex items-center gap-2.5 text-left group"
+            className="flex items-center gap-2.5 text-left group shrink-0"
           >
             <div className="w-9 h-9 rounded-xl bg-stone-900 text-amber-100 flex items-center justify-center shadow-xs group-hover:bg-amber-900 transition">
               <Feather className="w-5 h-5" />
@@ -173,7 +255,7 @@ export const App: React.FC = () => {
               <div className="font-display text-lg font-semibold leading-none tracking-tight text-stone-900">
                 Mực &amp; Trang
               </div>
-              <div className="text-[11px] text-stone-500 mt-0.5 hidden sm:block">
+              <div className="text-[11px] text-stone-500 mt-0.5 hidden lg:block">
                 Không gian sáng tác truyện &amp; tiểu thuyết
               </div>
             </div>
@@ -188,7 +270,7 @@ export const App: React.FC = () => {
                 setCharStudioEditTarget(null);
                 setView('library');
               }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${
                 view === 'library'
                   ? 'bg-white text-stone-900 shadow-xs'
                   : 'text-stone-600 hover:text-stone-900'
@@ -197,7 +279,7 @@ export const App: React.FC = () => {
               <BookOpen className="w-4 h-4" />
               <span>Tủ sách</span>
               {works.length > 0 && (
-                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-stone-100 text-stone-600 text-[11px]">
+                <span className="ml-0.5 px-1.5 rounded-full bg-stone-100 text-stone-600 text-[11px]">
                   {works.length}
                 </span>
               )}
@@ -210,7 +292,7 @@ export const App: React.FC = () => {
                 setCharStudioEditTarget(null);
                 setView('characters');
               }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${
                 view === 'characters'
                   ? 'bg-white text-stone-900 shadow-xs'
                   : 'text-stone-600 hover:text-stone-900'
@@ -219,14 +301,14 @@ export const App: React.FC = () => {
               <Sparkles className="w-4 h-4 text-amber-700" />
               <span>Tạo nhân vật</span>
               {characters.length > 0 && (
-                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-stone-100 text-stone-600 text-[11px]">
+                <span className="ml-0.5 px-1.5 rounded-full bg-stone-100 text-stone-600 text-[11px]">
                   {characters.length}
                 </span>
               )}
             </button>
           </nav>
 
-          {/* Right Quick Actions */}
+          {/* Right Quick Actions & Account */}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -239,6 +321,7 @@ export const App: React.FC = () => {
               <Plus className="w-4 h-4" />
               Viết mới
             </button>
+
             <button
               type="button"
               onClick={() => setShowSettingsModal(true)}
@@ -247,6 +330,38 @@ export const App: React.FC = () => {
             >
               <Settings className="w-4 h-4" />
             </button>
+
+            {user ? (
+              <div className="flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-xl border border-stone-200 bg-white">
+                <div
+                  className="w-7 h-7 rounded-lg bg-amber-800 text-amber-50 flex items-center justify-center text-xs font-semibold shrink-0"
+                  title={`${user.displayName} (@${user.username})`}
+                >
+                  {authorInitial}
+                </div>
+                <span className="hidden sm:inline text-xs font-medium text-stone-800 max-w-[110px] truncate pr-1">
+                  {user.displayName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  title="Đăng xuất"
+                  className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalTab('login')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-700/40 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 transition"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Đăng nhập / Đăng ký</span>
+                <span className="sm:hidden">Tài khoản</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -262,10 +377,10 @@ export const App: React.FC = () => {
             <div className="text-rose-800 font-medium text-sm">{loadError}</div>
             <button
               type="button"
-              onClick={() => void loadAll()}
+              onClick={() => void loadWorkspaceData()}
               className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-medium hover:bg-rose-800"
             >
-              Thử kết nối lại
+              Thử lại
             </button>
           </div>
         ) : view === 'library' ? (
@@ -330,9 +445,17 @@ export const App: React.FC = () => {
           onRestored={handleRestoredDb}
         />
       )}
+
+      {authModalTab && (
+        <AuthView
+          isModal
+          initialTab={authModalTab}
+          onSuccess={(u) => void handleAuthSuccess(u)}
+          onClose={() => setAuthModalTab(null)}
+        />
+      )}
     </div>
   );
 };
 
 export default App;
-

@@ -30,12 +30,88 @@ export const AGE_LABELS: Record<AgeGroup, string> = {
 };
 
 export const ART_STYLE_LABELS: Record<ArtStyle, string> = {
-  anime: 'Anime / Light Novel',
+  anime: 'Anime',
+  manga: 'Manga (Đen trắng)',
+  animation_2d: 'Hoạt hình 2D',
+  style_3d: '3D Render',
+  stickman: 'Người que',
+  chibi: 'Chibi dễ thương',
+  pixel_art: 'Pixel Art RPG',
   ink_wash: 'Cổ trang Thủy mặc',
-  fantasy_oil: 'Giả tưởng Sơn dầu',
-  modern_editorial: 'Chân dung Hiện đại',
-  comic: 'Truyện tranh / Webtoon',
+  fantasy_oil: 'Sơn dầu Kỳ ảo',
 };
+
+export const ART_STYLE_META: Array<{
+  id: ArtStyle;
+  name: string;
+  tagline: string;
+  badge: string;
+  swatch: string;
+}> = [
+  {
+    id: 'stickman',
+    name: 'Người que',
+    tagline: 'Phác thảo giấy kẻ ô, toàn thân năng động',
+    badge: 'Tối giản',
+    swatch: 'from-stone-100 to-stone-200 text-stone-800',
+  },
+  {
+    id: 'animation_2d',
+    name: 'Hoạt hình 2D',
+    tagline: 'Viền đậm hoạt họa, màu tươi cel-shading',
+    badge: '2D Cartoon',
+    swatch: 'from-sky-400 to-amber-300 text-stone-900',
+  },
+  {
+    id: 'manga',
+    name: 'Manga',
+    tagline: 'Mực đen trắng, chấm screentone & tia tốc độ',
+    badge: 'B&W Ink',
+    swatch: 'from-zinc-900 to-zinc-600 text-white',
+  },
+  {
+    id: 'anime',
+    name: 'Anime',
+    tagline: 'Light Novel sắc nét, mắt lấp lánh, ánh tóc',
+    badge: 'Anime',
+    swatch: 'from-indigo-500 to-pink-400 text-white',
+  },
+  {
+    id: 'style_3d',
+    name: '3D Render',
+    tagline: 'Khối cầu mềm, không viền đen, ánh sáng rim 3D',
+    badge: 'CGI 3D',
+    swatch: 'from-cyan-500 to-violet-600 text-white',
+  },
+  {
+    id: 'chibi',
+    name: 'Chibi',
+    tagline: 'Đầu tròn mắt to long lanh, phong cách sticker',
+    badge: 'Kawaii',
+    swatch: 'from-rose-300 to-amber-200 text-stone-900',
+  },
+  {
+    id: 'pixel_art',
+    name: 'Pixel Art',
+    tagline: 'Điểm ảnh 16-bit cổ điển phong cách game RPG',
+    badge: '16-bit',
+    swatch: 'from-emerald-600 to-teal-800 text-white',
+  },
+  {
+    id: 'ink_wash',
+    name: 'Thủy mặc',
+    tagline: 'Giấy tuyên, mực loang cổ trang & ấn đỏ',
+    badge: 'Cổ phong',
+    swatch: 'from-stone-400 to-amber-100 text-stone-900',
+  },
+  {
+    id: 'fantasy_oil',
+    name: 'Sơn dầu',
+    tagline: 'Ánh sáng kịch tính, khung viền giả tưởng',
+    badge: 'Painterly',
+    swatch: 'from-amber-800 to-stone-900 text-amber-100',
+  },
+];
 
 export const FACE_SHAPE_LABELS: Record<FaceShape, string> = {
   oval: 'Trái xoan',

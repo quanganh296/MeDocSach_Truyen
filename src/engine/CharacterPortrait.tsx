@@ -1,56 +1,22 @@
 import React, { useId } from 'react';
 import type { CharacterVisualTraits } from '../../shared/types';
+import {
+  ATMOSPHERE_PALETTES,
+  hexLuminance,
+  mixHex,
+  saturateHex,
+  seededRand,
+  shadeHex,
+} from './styles/colorUtils';
+import { StickmanPortrait } from './styles/StickmanPortrait';
+import { PixelArtPortrait } from './styles/PixelArtPortrait';
+import { ChibiPortrait } from './styles/ChibiPortrait';
+import { Style3DPortrait } from './styles/Style3DPortrait';
 
 interface CharacterPortraitProps {
   traits: CharacterVisualTraits;
   className?: string;
   svgRef?: React.RefObject<SVGSVGElement | null>;
-}
-
-// Color utility helpers for smooth shading and rim lighting
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const full =
-    clean.length === 3
-      ? clean
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : clean.padEnd(6, '0');
-  const num = parseInt(full.slice(0, 6), 16);
-  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
-}
-
-function rgbToHex(r: number, g: number, b: number): string {
-  return (
-    '#' +
-    [r, g, b]
-      .map((x) => clamp(Math.round(x), 0, 255).toString(16).padStart(2, '0'))
-      .join('')
-  );
-}
-
-function mixHex(c1: string, c2: string, ratio: number): string {
-  const [r1, g1, b1] = hexToRgb(c1);
-  const [r2, g2, b2] = hexToRgb(c2);
-  return rgbToHex(r1 + (r2 - r1) * ratio, g1 + (g2 - g1) * ratio, b1 + (b2 - b1) * ratio);
-}
-
-function shadeHex(hex: string, amount: number): string {
-  // amount < 0 darkens towards deep cool plum/charcoal; amount > 0 tints towards warm white
-  if (amount < 0) {
-    return mixHex(hex, '#14111d', clamp(-amount, 0, 1));
-  }
-  return mixHex(hex, '#fffdf9', clamp(amount, 0, 1));
-}
-
-function seededRand(seed: number, index: number): number {
-  const x = Math.sin(seed * 9301 + index * 49297 + 233) * 10000;
-  return x - Math.floor(x);
 }
 
 export async function exportSvgToPngDataUrl(svgEl: SVGSVGElement): Promise<string> {
@@ -82,75 +48,105 @@ export const CharacterPortrait: React.FC<CharacterPortraitProps> = ({
   className = '',
   svgRef,
 }) => {
+  // Dispatch to dedicated unmistakable visual engines for Stickman, Pixel Art, Chibi, and 3D CGI
+  if (traits.artStyle === 'stickman') {
+    return <StickmanPortrait traits={traits} className={className} svgRef={svgRef} />;
+  }
+  if (traits.artStyle === 'pixel_art') {
+    return <PixelArtPortrait traits={traits} className={className} svgRef={svgRef} />;
+  }
+  if (traits.artStyle === 'chibi') {
+    return <ChibiPortrait traits={traits} className={className} svgRef={svgRef} />;
+  }
+  if (traits.artStyle === 'style_3d') {
+    return <Style3DPortrait traits={traits} className={className} svgRef={svgRef} />;
+  }
+
   const uid = useId().replace(/:/g, '');
   const id = (name: string) => `${uid}_${name}`;
+
+  const isManga = traits.artStyle === 'manga';
+  const is2DAnim = traits.artStyle === 'animation_2d';
+  const isInkWash = traits.artStyle === 'ink_wash';
+  const isOil = traits.artStyle === 'fantasy_oil';
 
   const isMale = traits.gender === 'male';
   const isFemale = traits.gender === 'female';
   const isChild = traits.ageGroup === 'child';
   const isElder = traits.ageGroup === 'elder';
 
-  // Harmonious derived palette
-  const skinBase = traits.skinTone;
-  const skinShadow = mixHex(skinBase, '#8d4d42', 0.28);
-  const skinDeepShadow = mixHex(skinBase, '#6e3432', 0.42);
-  const skinHighlight = shadeHex(skinBase, 0.25);
+  // Style-aware color pipeline:
+  // - Manga: Authentic black-and-white Japanese ink + screentone grays
+  // - 2D Animation: Vivid saturated cel-shaded cartoon palette
+  // - Anime / Ink Wash / Fantasy Oil: Harmonious painterly gradients
+  const toStyleColor = (hex: string, role: 'skin' | 'hair' | 'outfit' | 'accent' | 'eye'): string => {
+    if (isManga) {
+      const lum = hexLuminance(hex);
+      if (role === 'skin') return lum < 0.45 ? '#d4d4d8' : '#fafafa';
+      if (role === 'hair') return lum > 0.72 ? '#f4f4f5' : lum > 0.42 ? '#71717a' : '#141417';
+      if (role === 'eye') return lum > 0.65 ? '#a1a1aa' : '#18181b';
+      if (role === 'accent') return lum > 0.55 ? '#e4e4e7' : '#3f3f46';
+      return lum > 0.68 ? '#e4e4e7' : lum > 0.35 ? '#71717a' : '#18181b';
+    }
+    if (is2DAnim) {
+      return role === 'skin' ? hex : saturateHex(hex, 0.32);
+    }
+    if (isInkWash) {
+      return mixHex(hex, '#d8d0c0', role === 'skin' ? 0.08 : 0.22);
+    }
+    return hex;
+  };
 
-  const hairBase = traits.hairColor;
-  const hairDark = shadeHex(hairBase, -0.45);
-  const hairDeep = shadeHex(hairBase, -0.68);
-  const hairLight = shadeHex(hairBase, 0.28);
-  const hairSheen = shadeHex(traits.hairHighlightColor || hairBase, 0.52);
-  const hairTip = traits.hairHighlightColor || hairDark;
+  const skinBase = toStyleColor(traits.skinTone, 'skin');
+  const skinShadow = isManga ? '#d4d4d8' : mixHex(skinBase, '#8d4d42', 0.28);
+  const skinDeepShadow = isManga ? '#a1a1aa' : mixHex(skinBase, '#6e3432', 0.42);
+  const skinHighlight = isManga ? '#ffffff' : shadeHex(skinBase, 0.25);
 
-  const outfitPrimary = traits.outfitPrimaryColor;
-  const outfitDark = shadeHex(outfitPrimary, -0.42);
-  const outfitLight = shadeHex(outfitPrimary, 0.2);
-  const outfitAccent = traits.outfitAccentColor;
-  const outfitAccentDark = shadeHex(outfitAccent, -0.32);
-  const outfitAccentLight = shadeHex(outfitAccent, 0.35);
+  const hairBase = toStyleColor(traits.hairColor, 'hair');
+  const hairDark = isManga ? (hexLuminance(traits.hairColor) > 0.72 ? '#d4d4d8' : '#09090b') : shadeHex(hairBase, -0.45);
+  const hairDeep = isManga ? '#09090b' : shadeHex(hairBase, -0.68);
+  const hairLight = isManga ? '#e4e4e7' : shadeHex(hairBase, 0.28);
+  const hairSheen = isManga ? '#ffffff' : shadeHex(traits.hairHighlightColor || hairBase, 0.52);
+  const hairTip = isManga ? hairDark : traits.hairHighlightColor || hairDark;
 
-  const eyeLeft = traits.eyeColor;
-  const eyeRight = traits.eyeColorSecondary || traits.eyeColor;
+  const outfitPrimary = toStyleColor(traits.outfitPrimaryColor, 'outfit');
+  const outfitDark = isManga ? '#18181b' : shadeHex(outfitPrimary, -0.42);
+  const outfitLight = isManga ? '#d4d4d8' : shadeHex(outfitPrimary, 0.2);
+  const outfitAccent = toStyleColor(traits.outfitAccentColor, 'accent');
+  const outfitAccentDark = isManga ? '#27272a' : shadeHex(outfitAccent, -0.32);
+  const outfitAccentLight = isManga ? '#ffffff' : shadeHex(outfitAccent, 0.35);
+
+  const eyeLeft = toStyleColor(traits.eyeColor, 'eye');
+  const eyeRight = toStyleColor(traits.eyeColorSecondary || traits.eyeColor, 'eye');
 
   // Outline styling by artStyle
-  const lineColor =
-    traits.artStyle === 'ink_wash'
-      ? '#1d1b18'
-      : traits.artStyle === 'fantasy_oil'
-        ? '#261a19'
-        : traits.artStyle === 'modern_editorial'
-          ? '#3b2c2a'
+  const lineColor = isManga
+    ? '#09090b'
+    : is2DAnim
+      ? '#14111a'
+      : isInkWash
+        ? '#1d1b18'
+        : isOil
+          ? '#261a19'
           : '#231c28';
 
-  const strokeW =
-    traits.artStyle === 'comic'
-      ? 2.8
-      : traits.artStyle === 'ink_wash'
-        ? 2.4
-        : traits.artStyle === 'fantasy_oil'
-          ? 1.5
-          : 2.0;
+  const strokeW = isManga ? 3.2 : is2DAnim ? 4.4 : isInkWash ? 2.4 : isOil ? 1.5 : 2.1;
 
-  // Atmosphere color themes
-  const bgThemes: Record<
-    CharacterVisualTraits['atmosphere'],
-    { top: string; mid: string; bot: string; glow: string; accent: string }
-  > = {
-    moonlight: { top: '#0c1328', mid: '#1a2748', bot: '#2e3e66', glow: '#dbeafe', accent: '#93c5fd' },
-    sakura: { top: '#3c243b', mid: '#7d4666', bot: '#e7a9be', glow: '#ffe4ef', accent: '#fbcfe8' },
-    fire_embers: { top: '#1a0a0d', mid: '#4b1616', bot: '#9a3412', glow: '#fdba74', accent: '#fb923c' },
-    snow: { top: '#102135', mid: '#264463', bot: '#7fa4c2', glow: '#e0f2fe', accent: '#bae6fd' },
-    lightning: { top: '#0d1024', mid: '#1f234d', bot: '#3b3d7a', glow: '#93c5fd', accent: '#60a5fa' },
-    mystic_aura: { top: '#130b29', mid: '#2d1857', bot: '#562980', glow: '#d8b4fe', accent: '#c084fc' },
-    forest_light: { top: '#0d2219', mid: '#1e4631', bot: '#467a53', glow: '#d9f99d', accent: '#86efac' },
-    night_stars: { top: '#070a18', mid: '#141b3d', bot: '#29295c', glow: '#e0e7ff', accent: '#a5b4fc' },
-    ink_clouds: { top: '#d9d4c7', mid: '#ebe6dc', bot: '#c8c1b1', glow: '#ffffff', accent: '#6b655a' },
-    cyber_neon: { top: '#0a081c', mid: '#1a1040', bot: '#31135e', glow: '#22d3ee', accent: '#f43f5e' },
-    warm_studio: { top: '#2b211c', mid: '#4a372c', bot: '#7d5f4c', glow: '#fde68a', accent: '#f59e0b' },
-    crimson_mist: { top: '#14060a', mid: '#3a0d17', bot: '#6e1624', glow: '#fda4af', accent: '#e11d48' },
-  };
-  const bg = bgThemes[traits.atmosphere];
+  // Atmosphere color themes (overridden for pure B&W Manga and warm Rice-Paper Ink Wash)
+  const rawBg = ATMOSPHERE_PALETTES[traits.atmosphere];
+  const bg = isManga
+    ? { top: '#ffffff', mid: '#f4f4f5', bot: '#e4e4e7', glow: '#ffffff', accent: '#18181b' }
+    : isInkWash
+      ? { top: '#ebe5d8', mid: '#f3eee2', bot: '#ddd5c4', glow: '#ffffff', accent: '#57534e' }
+      : is2DAnim
+        ? {
+            top: saturateHex(rawBg.mid, 0.35),
+            mid: saturateHex(rawBg.bot, 0.3),
+            bot: shadeHex(saturateHex(rawBg.accent, 0.25), 0.22),
+            glow: rawBg.glow,
+            accent: rawBg.accent,
+          }
+        : rawBg;
 
   // Anatomical proportions
   const neckHalfW = isMale ? 40 : isChild ? 27 : 31;
@@ -1095,86 +1091,144 @@ export const CharacterPortrait: React.FC<CharacterPortraitProps> = ({
         </linearGradient>
 
         <radialGradient id={id('blushGrad')} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#f472b6" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#f472b6" stopOpacity="0" />
+          <stop offset="0%" stopColor={isManga ? '#52525b' : '#f472b6'} stopOpacity={isManga ? '0.28' : '0.45'} />
+          <stop offset="100%" stopColor={isManga ? '#52525b' : '#f472b6'} stopOpacity="0" />
         </radialGradient>
 
         <radialGradient id={id('vignette')} cx="50%" cy="48%" r="68%">
           <stop offset="55%" stopColor="#000000" stopOpacity="0" />
-          <stop offset="100%" stopColor="#000000" stopOpacity={traits.artStyle === 'ink_wash' ? 0.14 : 0.42} />
+          <stop
+            offset="100%"
+            stopColor="#000000"
+            stopOpacity={isManga ? 0.06 : is2DAnim ? 0.1 : isInkWash ? 0.16 : isOil ? 0.56 : 0.36}
+          />
         </radialGradient>
+
+        {/* Authentic Japanese Manga Halftone Screentone Patterns */}
+        {isManga && (
+          <>
+            <pattern id={id('mangaToneLight')} width="7" height="7" patternUnits="userSpaceOnUse">
+              <circle cx="3.5" cy="3.5" r="1.15" fill="#18181b" opacity="0.22" />
+            </pattern>
+            <pattern id={id('mangaToneDark')} width="6" height="6" patternUnits="userSpaceOnUse">
+              <circle cx="3" cy="3" r="1.8" fill="#09090b" opacity="0.45" />
+            </pattern>
+          </>
+        )}
       </defs>
 
       {/* LAYER 1: ATMOSPHERIC BACKGROUND */}
       <rect width="600" height="760" fill={`url(#${id('bgGrad')})`} />
-      <rect width="600" height="760" fill={`url(#${id('bgHalo')})`} />
+      {!isManga && !is2DAnim && <rect width="600" height="760" fill={`url(#${id('bgHalo')})`} />}
 
-      {/* Specific Atmosphere Motifs */}
-      {traits.atmosphere === 'moonlight' && (
+      {/* Authentic B&W Manga Screentone & Radiating Action Speedlines (Shuchu-sen) */}
+      {isManga && (
         <g>
-          <circle cx="455" cy="155" r="76" fill="#fefce8" opacity="0.92" />
-          <circle cx="455" cy="155" r="108" fill="#dbeafe" opacity="0.16" />
-          <path d="M 0 650 Q 150 610 310 645 T 600 630 L 600 760 L 0 760 Z" fill="#0f172a" opacity="0.35" />
+          <rect width="600" height="760" fill={`url(#${id('mangaToneLight')})`} />
+          <circle cx="300" cy="320" r="210" fill="#ffffff" />
+          {Array.from({ length: 42 }, (_, idx) => {
+            const angle = (idx / 42) * Math.PI * 2;
+            const rInner = 195 + (idx % 3) * 26;
+            const rOuter = 540;
+            const x1 = 300 + Math.cos(angle) * rInner;
+            const y1 = 320 + Math.sin(angle) * rInner;
+            const x2 = 300 + Math.cos(angle) * rOuter;
+            const y2 = 320 + Math.sin(angle) * rOuter;
+            return (
+              <line
+                key={idx}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="#09090b"
+                strokeWidth={idx % 3 === 0 ? 2.4 : 1.1}
+                opacity="0.72"
+              />
+            );
+          })}
         </g>
       )}
 
-      {traits.atmosphere === 'ink_clouds' && (
-        <g opacity="0.35">
-          <circle cx="450" cy="150" r="68" fill="#b91c1c" opacity="0.24" />
-          <path d="M -20 530 Q 120 430 260 510 T 620 465 L 620 760 L -20 760 Z" fill="#57534e" />
-          <path d="M -20 620 Q 180 540 360 610 T 620 570 L 620 760 L -20 760 Z" fill="#44403c" />
+      {/* 2D Animation Vibrant Graphic Pop Backdrop */}
+      {is2DAnim && (
+        <g>
+          <circle cx="300" cy="315" r="245" fill="#ffffff" opacity="0.22" />
+          <circle cx="300" cy="315" r="195" fill="none" stroke="#ffffff" strokeWidth="6" strokeDasharray="18 14" opacity="0.45" />
+          <path d="M 0 620 L 600 540 L 600 760 L 0 760 Z" fill="#000000" opacity="0.1" />
         </g>
       )}
 
-      {traits.atmosphere === 'mystic_aura' && (
-        <g opacity="0.45" stroke={bg.glow} fill="none">
-          <circle cx="300" cy="310" r="215" strokeWidth="2" strokeDasharray="8 6" />
-          <circle cx="300" cy="310" r="190" strokeWidth="1.2" />
-          <polygon points="300,118 466,406 134,406" strokeWidth="1.4" opacity="0.65" />
-          <polygon points="300,502 466,214 134,214" strokeWidth="1.4" opacity="0.65" />
+      {/* Specific Atmosphere Motifs (rendered when not overridden by pure B&W Manga) */}
+      {!isManga && (
+        <g>
+          {traits.atmosphere === 'moonlight' && (
+            <g>
+              <circle cx="455" cy="155" r="76" fill="#fefce8" opacity="0.92" />
+              <circle cx="455" cy="155" r="108" fill="#dbeafe" opacity="0.16" />
+              <path d="M 0 650 Q 150 610 310 645 T 600 630 L 600 760 L 0 760 Z" fill="#0f172a" opacity="0.35" />
+            </g>
+          )}
+
+          {(traits.atmosphere === 'ink_clouds' || isInkWash) && (
+            <g opacity="0.35">
+              <circle cx="450" cy="150" r="68" fill="#b91c1c" opacity="0.24" />
+              <path d="M -20 530 Q 120 430 260 510 T 620 465 L 620 760 L -20 760 Z" fill="#57534e" />
+              <path d="M -20 620 Q 180 540 360 610 T 620 570 L 620 760 L -20 760 Z" fill="#44403c" />
+            </g>
+          )}
+
+          {traits.atmosphere === 'mystic_aura' && (
+            <g opacity="0.45" stroke={bg.glow} fill="none">
+              <circle cx="300" cy="310" r="215" strokeWidth="2" strokeDasharray="8 6" />
+              <circle cx="300" cy="310" r="190" strokeWidth="1.2" />
+              <polygon points="300,118 466,406 134,406" strokeWidth="1.4" opacity="0.65" />
+              <polygon points="300,502 466,214 134,214" strokeWidth="1.4" opacity="0.65" />
+            </g>
+          )}
+
+          {traits.atmosphere === 'cyber_neon' && (
+            <g opacity="0.38">
+              <line x1="0" y1="540" x2="600" y2="540" stroke="#22d3ee" strokeWidth="1.5" />
+              <line x1="0" y1="600" x2="600" y2="600" stroke="#22d3ee" strokeWidth="1.2" />
+              <line x1="0" y1="670" x2="600" y2="670" stroke="#f43f5e" strokeWidth="1.2" />
+              <rect x="38" y="80" width="84" height="240" fill="#22d3ee" opacity="0.12" stroke="#22d3ee" strokeWidth="1.2" />
+              <rect x="476" y="120" width="90" height="260" fill="#f43f5e" opacity="0.12" stroke="#f43f5e" strokeWidth="1.2" />
+            </g>
+          )}
+
+          {traits.atmosphere === 'lightning' && (
+            <g stroke="#93c5fd" fill="none" strokeLinecap="round" opacity="0.72">
+              <polyline points="110,0 142,120 105,155 152,290" strokeWidth="4" />
+              <polyline points="495,0 462,140 502,175 450,310" strokeWidth="3.5" />
+            </g>
+          )}
+
+          {traits.atmosphere === 'crimson_mist' && (
+            <circle cx="300" cy="240" r="175" fill="#9f1239" opacity="0.4" />
+          )}
+
+          {/* Ambient Background Particles */}
+          <g>
+            {particles.slice(0, 11).map((p, idx) =>
+              traits.atmosphere === 'sakura' ? (
+                <ellipse
+                  key={idx}
+                  cx={p.x}
+                  cy={p.y}
+                  rx={p.r * 2.1}
+                  ry={p.r * 1.1}
+                  transform={`rotate(${p.rot} ${p.x} ${p.y})`}
+                  fill="#fbcfe8"
+                  opacity={p.op}
+                />
+              ) : (
+                <circle key={idx} cx={p.x} cy={p.y} r={p.r} fill={bg.glow} opacity={p.op} />
+              )
+            )}
+          </g>
         </g>
       )}
-
-      {traits.atmosphere === 'cyber_neon' && (
-        <g opacity="0.38">
-          <line x1="0" y1="540" x2="600" y2="540" stroke="#22d3ee" strokeWidth="1.5" />
-          <line x1="0" y1="600" x2="600" y2="600" stroke="#22d3ee" strokeWidth="1.2" />
-          <line x1="0" y1="670" x2="600" y2="670" stroke="#f43f5e" strokeWidth="1.2" />
-          <rect x="38" y="80" width="84" height="240" fill="#22d3ee" opacity="0.12" stroke="#22d3ee" strokeWidth="1.2" />
-          <rect x="476" y="120" width="90" height="260" fill="#f43f5e" opacity="0.12" stroke="#f43f5e" strokeWidth="1.2" />
-        </g>
-      )}
-
-      {traits.atmosphere === 'lightning' && (
-        <g stroke="#93c5fd" fill="none" strokeLinecap="round" opacity="0.72">
-          <polyline points="110,0 142,120 105,155 152,290" strokeWidth="4" />
-          <polyline points="495,0 462,140 502,175 450,310" strokeWidth="3.5" />
-        </g>
-      )}
-
-      {traits.atmosphere === 'crimson_mist' && (
-        <circle cx="300" cy="240" r="175" fill="#9f1239" opacity="0.4" />
-      )}
-
-      {/* Ambient Background Particles */}
-      <g>
-        {particles.slice(0, 11).map((p, idx) =>
-          traits.atmosphere === 'sakura' ? (
-            <ellipse
-              key={idx}
-              cx={p.x}
-              cy={p.y}
-              rx={p.r * 2.1}
-              ry={p.r * 1.1}
-              transform={`rotate(${p.rot} ${p.x} ${p.y})`}
-              fill="#fbcfe8"
-              opacity={p.op}
-            />
-          ) : (
-            <circle key={idx} cx={p.x} cy={p.y} r={p.r} fill={bg.glow} opacity={p.op} />
-          )
-        )}
-      </g>
 
       {/* LAYER 2: BEHIND-BODY FANTASY FEATURES (WINGS & HALO) */}
       {traits.fantasyFeatures.includes('halo') && (
@@ -1287,13 +1341,23 @@ export const CharacterPortrait: React.FC<CharacterPortraitProps> = ({
       <g>
         <path d={facePath} fill={`url(#${id('skinGrad')})`} stroke={lineColor} strokeWidth={strokeW} />
 
-        {/* Subtle cheek glow / blush */}
-        {(traits.facialMarks.includes('blush') || isFemale || isChild) && (
-          <g opacity={traits.facialMarks.includes('blush') ? 0.95 : 0.45}>
-            <ellipse cx="246" cy="350" rx="26" ry="14" fill={`url(#${id('blushGrad')})`} />
-            <ellipse cx="354" cy="350" rx="26" ry="14" fill={`url(#${id('blushGrad')})`} />
-          </g>
-        )}
+        {/* Subtle cheek glow / blush (or classic manga diagonal hatch lines!) */}
+        {(traits.facialMarks.includes('blush') || isFemale || isChild) &&
+          (isManga ? (
+            <g stroke="#18181b" strokeWidth="1.6" opacity="0.55" strokeLinecap="round">
+              <line x1="234" y1="354" x2="242" y2="344" />
+              <line x1="244" y1="354" x2="252" y2="344" />
+              <line x1="254" y1="354" x2="262" y2="344" />
+              <line x1="338" y1="354" x2="346" y2="344" />
+              <line x1="348" y1="354" x2="356" y2="344" />
+              <line x1="358" y1="354" x2="366" y2="344" />
+            </g>
+          ) : (
+            <g opacity={traits.facialMarks.includes('blush') ? 0.95 : 0.45}>
+              <ellipse cx="246" cy="350" rx="26" ry="14" fill={`url(#${id('blushGrad')})`} />
+              <ellipse cx="354" cy="350" rx="26" ry="14" fill={`url(#${id('blushGrad')})`} />
+            </g>
+          ))}
 
         {/* Elder subtle lines */}
         {isElder && (
@@ -1533,19 +1597,41 @@ export const CharacterPortrait: React.FC<CharacterPortraitProps> = ({
 
         <rect width="600" height="760" fill={`url(#${id('vignette')})`} />
 
-        {/* Subtle ornamental frame for ink_wash & fantasy_oil */}
-        {(traits.artStyle === 'ink_wash' || traits.artStyle === 'fantasy_oil') && (
-          <rect
-            x="14"
-            y="14"
-            width="572"
-            height="732"
-            rx="8"
-            fill="none"
-            stroke={traits.artStyle === 'ink_wash' ? '#57534e' : '#f59e0b'}
-            strokeWidth="1.5"
-            opacity="0.38"
-          />
+        {/* Style-specific Signature Frames & Overlays */}
+        {isManga && (
+          <g>
+            <rect x="14" y="14" width="572" height="732" fill="none" stroke="#09090b" strokeWidth="9" />
+            <rect x="24" y="24" width="552" height="712" fill="none" stroke="#09090b" strokeWidth="2" />
+            <rect x="460" y="704" width="108" height="28" fill="#09090b" />
+            <text x="514" y="723" textAnchor="middle" fontFamily="sans-serif" fontSize="13" fontWeight="bold" fill="#ffffff" letterSpacing="2">
+              MANGA
+            </text>
+          </g>
+        )}
+
+        {is2DAnim && (
+          <g>
+            <rect x="12" y="12" width="576" height="736" rx="14" fill="none" stroke="#14111a" strokeWidth="6" />
+          </g>
+        )}
+
+        {isInkWash && (
+          <g>
+            <rect x="14" y="14" width="572" height="732" rx="6" fill="none" stroke="#57534e" strokeWidth="2" opacity="0.45" />
+            {/* Traditional Vermilion Artist Seal Stamp */}
+            <rect x="524" y="676" width="42" height="42" rx="4" fill="#b91c1c" opacity="0.88" />
+            <rect x="528" y="680" width="34" height="34" rx="2" fill="none" stroke="#fef2f2" strokeWidth="1.5" />
+            <text x="545" y="705" textAnchor="middle" fontSize="22" fontFamily="serif" fill="#fef2f2">
+              印
+            </text>
+          </g>
+        )}
+
+        {isOil && (
+          <g>
+            <rect x="14" y="14" width="572" height="732" rx="8" fill="none" stroke="#f59e0b" strokeWidth="2.5" opacity="0.52" />
+            <rect x="22" y="22" width="556" height="716" rx="4" fill="none" stroke="#fbbf24" strokeWidth="1" opacity="0.35" />
+          </g>
         )}
       </g>
     </svg>

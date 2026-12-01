@@ -10,6 +10,13 @@ import {
   saveBase64Image,
   writeDatabase,
 } from './storage.js';
+import {
+  getUserByToken,
+  loginUser,
+  logoutToken,
+  registerUser,
+  updateUserProfile,
+} from './auth.js';
 import { generateCharacterAIImage } from './aiImage.js';
 import type {
   AppSettings,
@@ -28,6 +35,19 @@ app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 
+function extractToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    return header.slice(7).trim() || null;
+  }
+  return null;
+}
+
+function resolveOwnerKey(req: express.Request): string {
+  const user = getUserByToken(extractToken(req));
+  return user ? user.id : 'guest';
+}
+
 function countWordsFromHtml(html: string): number {
   const text = html
     .replace(/<[^>]+>/g, ' ')
@@ -38,15 +58,72 @@ function countWordsFromHtml(html: string): number {
   return text.split(' ').filter(Boolean).length;
 }
 
-// Get full studio state (empty arrays on fresh start)
-app.get('/api/state', (_req, res) => {
-  const db = readDatabase();
+// --- AUTH ROUTES ---
+app.post('/api/auth/register', (req, res) => {
+  try {
+    const { username, displayName, password } = req.body as {
+      username?: string;
+      displayName?: string;
+      password?: string;
+    };
+    const result = registerUser({
+      username: username || '',
+      displayName: displayName || '',
+      password: password || '',
+    });
+    // Ensure fresh empty workspace exists for this new author
+    readDatabase(result.user.id);
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Lỗi đăng ký.' });
+  }
+});
+
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const { username, password } = req.body as { username?: string; password?: string };
+    const result = loginUser({ username: username || '', password: password || '' });
+    res.json(result);
+  } catch (err) {
+    res.status(401).json({ error: err instanceof Error ? err.message : 'Lỗi đăng nhập.' });
+  }
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const user = getUserByToken(extractToken(req));
+  res.json({ user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  logoutToken(extractToken(req));
+  res.json({ ok: true });
+});
+
+app.put('/api/auth/profile', (req, res) => {
+  try {
+    const user = getUserByToken(extractToken(req));
+    if (!user) {
+      res.status(401).json({ error: 'Bạn cần đăng nhập để cập nhật hồ sơ.' });
+      return;
+    }
+    const { displayName, penName } = req.body as { displayName?: string; penName?: string };
+    const updated = updateUserProfile(user.id, { displayName, penName });
+    res.json({ user: updated });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật hồ sơ.' });
+  }
+});
+
+// --- STUDIO DATA ROUTES (Scoped per authenticated user or guest) ---
+app.get('/api/state', (req, res) => {
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   res.json(db);
 });
 
-// Works (Stories / Novels)
 app.post('/api/works', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const body = req.body as Partial<Work> & { createFirstChapter?: boolean };
   const now = new Date().toISOString();
 
@@ -90,12 +167,13 @@ app.post('/api/works', (req, res) => {
   };
 
   db.works.unshift(newWork);
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.status(201).json(newWork);
 });
 
 app.put('/api/works/:id', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const idx = db.works.findIndex((w) => w.id === req.params.id);
   if (idx === -1) {
     res.status(404).json({ error: 'Không tìm thấy tác phẩm.' });
@@ -118,29 +196,29 @@ app.put('/api/works/:id', (req, res) => {
   };
 
   db.works[idx] = updated;
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json(updated);
 });
 
 app.delete('/api/works/:id', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const exists = db.works.some((w) => w.id === req.params.id);
   if (!exists) {
     res.status(404).json({ error: 'Không tìm thấy tác phẩm.' });
     return;
   }
   db.works = db.works.filter((w) => w.id !== req.params.id);
-  // Keep characters safely in vault (unlink workId) rather than losing author's characters
   db.characters = db.characters.map((c) =>
     c.workId === req.params.id ? { ...c, workId: null } : c
   );
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json({ ok: true });
 });
 
-// Chapters
 app.post('/api/works/:workId/chapters', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const work = db.works.find((w) => w.id === req.params.workId);
   if (!work) {
     res.status(404).json({ error: 'Không tìm thấy tác phẩm.' });
@@ -162,12 +240,13 @@ app.post('/api/works/:workId/chapters', (req, res) => {
   };
   work.chapters.push(chapter);
   work.updatedAt = now;
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.status(201).json(chapter);
 });
 
 app.put('/api/works/:workId/chapters/reorder', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const work = db.works.find((w) => w.id === req.params.workId);
   if (!work) {
     res.status(404).json({ error: 'Không tìm thấy tác phẩm.' });
@@ -192,12 +271,13 @@ app.put('/api/works/:workId/chapters/reorder', (req, res) => {
   });
   work.chapters = reordered;
   work.updatedAt = new Date().toISOString();
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json(work.chapters);
 });
 
 app.put('/api/works/:workId/chapters/:chapterId', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const work = db.works.find((w) => w.id === req.params.workId);
   if (!work) {
     res.status(404).json({ error: 'Không tìm thấy tác phẩm.' });
@@ -223,12 +303,13 @@ app.put('/api/works/:workId/chapters/:chapterId', (req, res) => {
   };
   work.chapters[idx] = updated;
   work.updatedAt = now;
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json(updated);
 });
 
 app.delete('/api/works/:workId/chapters/:chapterId', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const work = db.works.find((w) => w.id === req.params.workId);
   if (!work) {
     res.status(404).json({ error: 'Không tìm thấy tác phẩm.' });
@@ -238,13 +319,13 @@ app.delete('/api/works/:workId/chapters/:chapterId', (req, res) => {
     .filter((c) => c.id !== req.params.chapterId)
     .map((c, i) => ({ ...c, order: i }));
   work.updatedAt = new Date().toISOString();
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json({ ok: true });
 });
 
-// Characters
 app.post('/api/characters', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const body = req.body as Omit<CharacterProfile, 'id' | 'createdAt' | 'updatedAt'>;
   const now = new Date().toISOString();
   const name = (body.name || '').trim();
@@ -269,12 +350,13 @@ app.post('/api/characters', (req, res) => {
     updatedAt: now,
   };
   db.characters.unshift(newChar);
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.status(201).json(newChar);
 });
 
 app.put('/api/characters/:id', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const idx = db.characters.findIndex((c) => c.id === req.params.id);
   if (idx === -1) {
     res.status(404).json({ error: 'Không tìm thấy nhân vật.' });
@@ -290,18 +372,18 @@ app.put('/api/characters/:id', (req, res) => {
     updatedAt: new Date().toISOString(),
   };
   db.characters[idx] = updated;
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json(updated);
 });
 
 app.delete('/api/characters/:id', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   db.characters = db.characters.filter((c) => c.id !== req.params.id);
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json({ ok: true });
 });
 
-// Upload image (cover or custom character portrait)
 app.post('/api/upload-image', (req, res) => {
   try {
     const { dataUrl, prefix } = req.body as { dataUrl?: string; prefix?: string };
@@ -316,10 +398,10 @@ app.post('/api/upload-image', (req, res) => {
   }
 });
 
-// Generate AI Character Image
 app.post('/api/characters/generate-ai-image', async (req, res) => {
   try {
-    const db = readDatabase();
+    const ownerKey = resolveOwnerKey(req);
+    const db = readDatabase(ownerKey);
     const { prompt, provider, seed } = req.body as {
       prompt?: string;
       provider?: AppSettings['aiProvider'];
@@ -341,42 +423,42 @@ app.post('/api/characters/generate-ai-image', async (req, res) => {
   }
 });
 
-// Settings
 app.put('/api/settings', (req, res) => {
-  const db = readDatabase();
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   const body = req.body as Partial<AppSettings>;
   db.settings = {
     ...db.settings,
     ...body,
   };
-  writeDatabase(db);
+  writeDatabase(db, ownerKey);
   res.json(db.settings);
 });
 
-// Backup & Restore
-app.get('/api/backup', (_req, res) => {
-  const db = readDatabase();
+app.get('/api/backup', (req, res) => {
+  const ownerKey = resolveOwnerKey(req);
+  const db = readDatabase(ownerKey);
   res.setHeader('Content-Disposition', 'attachment; filename="muc-va-trang-backup.json"');
   res.json(db);
 });
 
 app.post('/api/restore', (req, res) => {
+  const ownerKey = resolveOwnerKey(req);
   const incoming = req.body as Partial<StudioDatabase>;
   if (!Array.isArray(incoming.works) || !Array.isArray(incoming.characters)) {
     res.status(400).json({ error: 'Tệp sao lưu không đúng định dạng.' });
     return;
   }
-  const current = readDatabase();
+  const current = readDatabase(ownerKey);
   const nextDb: StudioDatabase = {
     works: incoming.works,
     characters: incoming.characters,
     settings: { ...current.settings, ...(incoming.settings ?? {}) },
   };
-  writeDatabase(nextDb);
+  writeDatabase(nextDb, ownerKey);
   res.json(nextDb);
 });
 
-// Serve built frontend in production if dist exists
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
@@ -388,4 +470,3 @@ if (fs.existsSync(distDir)) {
 app.listen(PORT, () => {
   console.log(`[Mực & Trang] Server đang chạy tại http://localhost:${PORT}`);
 });
-
