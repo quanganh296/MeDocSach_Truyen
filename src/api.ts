@@ -279,6 +279,72 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+export interface DiscoveredGeminiModels {
+  generateModels: string[];
+  imagenModels: string[];
+  allCount: number;
+}
+
+export async function discoverGeminiImageModels(apiKey: string): Promise<DiscoveredGeminiModels> {
+  const key = apiKey.trim();
+  if (!key) throw new Error('Vui lòng nhập Gemini API Key.');
+  const base = 'https://generativelanguage.googleapis.com/v1beta';
+
+  const generateModels: string[] = [];
+  const imagenModels: string[] = [];
+  let allCount = 0;
+  let pageToken = '';
+
+  for (let page = 0; page < 5; page++) {
+    const url = `${base}/models?pageSize=1000&key=${encodeURIComponent(key)}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const j = (await res.json()) as { error?: { message?: string } };
+        detail = j.error?.message ? `: ${j.error.message}` : '';
+      } catch {
+        // ignore
+      }
+      throw new Error(`Khóa Gemini API lỗi (${res.status})${detail}`);
+    }
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      nextPageToken?: string;
+    };
+    const list = data.models ?? [];
+    allCount += list.length;
+    for (const m of list) {
+      const id = (m.name || '').replace(/^models\//, '');
+      const methods = m.supportedGenerationMethods ?? [];
+      if (/gemini.*image/i.test(id) && methods.includes('generateContent')) {
+        if (!generateModels.includes(id)) generateModels.push(id);
+      } else if (/^imagen/i.test(id) && methods.includes('predict')) {
+        if (!imagenModels.includes(id)) imagenModels.push(id);
+      }
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  // Sort newest stable/flash image models first
+  const rank = (name: string) => {
+    let score = 0;
+    if (name.includes('3.1')) score += 40;
+    else if (name.includes('3.0') || name.includes('gemini-3-')) score += 30;
+    else if (name.includes('2.5')) score += 20;
+    else if (name.includes('4.0')) score += 35;
+    if (name.includes('flash')) score += 8;
+    if (name.includes('fast')) score += 5;
+    if (!name.includes('preview') && !name.includes('exp')) score += 4;
+    return -score;
+  };
+  generateModels.sort((a, b) => rank(a) - rank(b));
+  imagenModels.sort((a, b) => rank(a) - rank(b));
+
+  return { generateModels, imagenModels, allCount };
+}
+
 async function generateAIImageInBrowser(
   prompt: string,
   settings: AppSettings,
@@ -296,15 +362,26 @@ async function generateAIImageInBrowser(
 
   if (provider === 'pollinations') {
     const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=1024&seed=${effectiveSeed}&nologo=true`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error(`Pollinations đang bận (${res.status}). Hãy thử lại hoặc dùng Chân dung Studio.`);
+    try {
+      const res = await fetch(url);
+      if (res.status === 402 || res.status === 429) {
+        throw new Error(
+          'Pollinations miễn phí giới hạn 1 ảnh mỗi 45 giây. Vui lòng chờ khoảng 30–45 giây rồi bấm vẽ lại.'
+        );
+      }
+      if (!res.ok) {
+        throw new Error(`Pollinations đang bận (${res.status}). Hãy thử lại sau vài giây.`);
+      }
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/')) {
+        throw new Error('Pollinations không trả về ảnh hợp lệ. Hãy thử lại sau.');
+      }
+      return { imageUrl: await blobToDataUrl(blob), providerUsed: provider };
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('Pollinations')) throw err;
+      // Fallback for strict CORS environments: pass direct Pollinations image URL to <img>
+      return { imageUrl: url, providerUsed: provider };
     }
-    const blob = await res.blob();
-    if (!blob.type.startsWith('image/')) {
-      throw new Error('Pollinations không trả về ảnh hợp lệ. Hãy thử lại sau.');
-    }
-    return { imageUrl: await blobToDataUrl(blob), providerUsed: provider };
   }
 
   if (provider === 'gemini') {
@@ -312,115 +389,86 @@ async function generateAIImageInBrowser(
     if (!apiKey) throw new Error('Chưa nhập Gemini API Key trong Cài đặt.');
 
     const base = 'https://generativelanguage.googleapis.com/v1beta';
+    const discovered = await discoverGeminiImageModels(apiKey);
 
-    // 1. Dynamically discover image-capable models active for this API key (prevents 404 on retired model IDs)
-    const discoveredGenerateModels: string[] = [];
-    const discoveredImagenModels: string[] = [];
+    const customModel = settings.geminiModel?.trim();
+    const generateCandidates: string[] = [];
+    const imagenCandidates: string[] = [];
 
-    try {
-      const listRes = await fetch(`${base}/models?key=${encodeURIComponent(apiKey)}`);
-      if (listRes.ok) {
-        const listData = (await listRes.json()) as {
-          models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
-        };
-        for (const m of listData.models ?? []) {
-          const id = (m.name || '').replace(/^models\//, '');
-          const methods = m.supportedGenerationMethods ?? [];
-          if (/gemini.*image/i.test(id) && methods.includes('generateContent')) {
-            discoveredGenerateModels.push(id);
-          } else if (/^imagen/i.test(id) && methods.includes('predict')) {
-            discoveredImagenModels.push(id);
-          }
-        }
-      } else if (listRes.status === 400 || listRes.status === 401 || listRes.status === 403) {
-        let detail = '';
-        try {
-          const errJson = (await listRes.json()) as { error?: { message?: string } };
-          detail = errJson.error?.message ? ` (${errJson.error.message})` : '';
-        } catch {
-          // ignore
-        }
-        throw new Error(`Khóa Gemini API không hợp lệ hoặc không có quyền (${listRes.status})${detail}.`);
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('Khóa Gemini API')) throw err;
+    if (customModel) {
+      if (/^imagen/i.test(customModel)) imagenCandidates.push(customModel);
+      else generateCandidates.push(customModel);
     }
 
-    // Prioritize newest discovered & official native Gemini image models
-    const preferredOrder = [
-      'gemini-3.1-flash-image',
-      'gemini-3.1-flash-image-preview',
-      'gemini-2.5-flash-image',
-      'gemini-2.5-flash-image-preview',
-      'gemini-3-pro-image-preview',
-    ];
-    const generateCandidates = Array.from(
-      new Set([
-        ...preferredOrder.filter((m) => discoveredGenerateModels.includes(m)),
-        ...discoveredGenerateModels.filter((m) => !preferredOrder.includes(m)),
-        ...preferredOrder,
-      ])
-    );
+    for (const m of discovered.generateModels) {
+      if (!generateCandidates.includes(m)) generateCandidates.push(m);
+    }
+    for (const m of discovered.imagenModels) {
+      if (!imagenCandidates.includes(m)) imagenCandidates.push(m);
+    }
 
-    const preferredImagen = [
-      'imagen-4.0-fast-generate-001',
-      'imagen-4.0-generate-001',
-      'imagen-3.0-generate-002',
-    ];
-    const imagenCandidates = Array.from(
-      new Set([
-        ...preferredImagen.filter((m) => discoveredImagenModels.includes(m)),
-        ...discoveredImagenModels.filter((m) => !preferredImagen.includes(m)),
-      ])
-    );
+    if (generateCandidates.length === 0 && imagenCandidates.length === 0) {
+      throw new Error(
+        `Khóa Gemini API của bạn hợp lệ (tìm thấy ${discovered.allCount} model văn bản), nhưng Google chưa mở bất kỳ model vẽ ảnh nào (Gemini Image / Imagen) cho khóa này. Bạn có thể bật Billing trên Google AI Studio hoặc chuyển sang Pollinations AI (Miễn phí) trong Cài đặt AI.`
+      );
+    }
 
-    let lastStatus = 0;
-    let lastErrorMsg = '';
+    const attempts: Array<{ model: string; status: number; message: string }> = [];
 
-    // Try Gemini native generateContent image models
     for (const model of generateCandidates) {
       const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `Create a character portrait illustration: ${prompt}` }] }],
-          generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
-        }),
-      });
+      const modalityVariants: string[][] = [['TEXT', 'IMAGE'], ['IMAGE']];
 
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
-          }>;
-        };
-        const parts = data.candidates?.[0]?.content?.parts ?? [];
-        for (const part of parts) {
-          if (part.inlineData?.data) {
-            const mime = part.inlineData.mimeType || 'image/png';
-            return {
-              imageUrl: `data:${mime};base64,${part.inlineData.data}`,
-              providerUsed: provider,
-            };
+      for (const modalities of modalityVariants) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: `Create a character portrait illustration: ${prompt}` }] }],
+            generationConfig: { responseModalities: modalities },
+          }),
+        });
+
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+            }>;
+          };
+          const parts = data.candidates?.[0]?.content?.parts ?? [];
+          for (const part of parts) {
+            if (part.inlineData?.data) {
+              const mime = part.inlineData.mimeType || 'image/png';
+              return {
+                imageUrl: `data:${mime};base64,${part.inlineData.data}`,
+                providerUsed: provider,
+              };
+            }
           }
+          attempts.push({
+            model,
+            status: 200,
+            message: 'Model không trả về ảnh (có thể bị bộ lọc nội dung từ chối).',
+          });
+          break;
         }
-        lastErrorMsg = `Model ${model} không trả về ảnh (có thể bị bộ lọc an toàn chặn).`;
-        continue;
-      }
 
-      lastStatus = res.status;
-      try {
-        const errJson = (await res.json()) as { error?: { message?: string } };
-        lastErrorMsg = errJson.error?.message || '';
-      } catch {
-        lastErrorMsg = '';
+        let errMsg = '';
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string } };
+          errMsg = errJson.error?.message || '';
+        } catch {
+          errMsg = '';
+        }
+        // Only retry alternate modalities if HTTP 400 mentions modalities
+        if (res.status === 400 && /modalit/i.test(errMsg) && modalities.length === 2) {
+          continue;
+        }
+        attempts.push({ model, status: res.status, message: errMsg });
+        break;
       }
-      // On 404/400 unsupported model -> seamlessly try next candidate; on 429 quota try next model too
-      if (res.status === 401 || res.status === 403) break;
     }
 
-    // Fallback to Imagen predict models if enabled on the user's key
     for (const model of imagenCandidates) {
       const url = `${base}/models/${encodeURIComponent(model)}:predict?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(url, {
@@ -445,23 +493,30 @@ async function generateAIImageInBrowser(
           };
         }
       } else {
-        lastStatus = res.status;
+        let errMsg = '';
         try {
           const errJson = (await res.json()) as { error?: { message?: string } };
-          lastErrorMsg = errJson.error?.message || lastErrorMsg;
+          errMsg = errJson.error?.message || '';
         } catch {
-          // ignore
+          errMsg = '';
         }
+        attempts.push({ model, status: res.status, message: errMsg });
       }
     }
 
-    if (lastStatus === 429) {
+    // Never let a 404 hide a real quota (429), billing/permission (400/403) error!
+    const primary =
+      attempts.find((a) => a.status === 429) ||
+      attempts.find((a) => a.status === 403 || a.status === 400) ||
+      attempts[0];
+
+    if (primary?.status === 429) {
       throw new Error(
-        `Gemini hết hạn mức vẽ ảnh miễn phí (429). Google AI Studio hiện giới hạn tạo ảnh ở gói miễn phí hoặc cần bật thanh toán cho dự án${lastErrorMsg ? ` — ${lastErrorMsg.slice(0, 140)}` : ''}.`
+        `Gemini (${primary.model}) báo hết hạn mức miễn phí (429): Google AI Studio hiện đặt hạn mức vẽ ảnh gói miễn phí bằng 0 hoặc đã hết lượt hôm nay. Hãy bật thanh toán (Billing) trên Google AI Studio hoặc chuyển sang Pollinations AI (Miễn phí) trong Cài đặt AI. Chi tiết: ${primary.message.slice(0, 140)}`
       );
     }
     throw new Error(
-      `Không thể vẽ ảnh bằng Gemini (${lastStatus || 'lỗi'})${lastErrorMsg ? `: ${lastErrorMsg.slice(0, 180)}` : '. Tài khoản API Key này có thể chưa được mở quyền model tạo ảnh.'}`
+      `Gemini không vẽ được ảnh với model [${primary?.model || 'N/A'}] (${primary?.status || 'lỗi'}): ${primary?.message?.slice(0, 200) || 'Không rõ nguyên nhân'}`
     );
   }
 

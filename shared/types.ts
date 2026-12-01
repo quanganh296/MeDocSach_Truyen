@@ -218,6 +218,7 @@ export type EditorFont = 'serif' | 'sans';
 export interface AppSettings {
   aiProvider: AIProvider;
   geminiApiKey?: string;
+  geminiModel?: string;
   openaiApiKey?: string;
   huggingfaceToken?: string;
   customSdUrl?: string;

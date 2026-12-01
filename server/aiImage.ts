@@ -12,96 +12,116 @@ export interface GenerateAIImageResult {
   providerUsed: AIProvider;
 }
 
-async function generateWithGemini(prompt: string, apiKey: string): Promise<Buffer> {
+async function generateWithGemini(
+  prompt: string,
+  apiKey: string,
+  customModel?: string
+): Promise<Buffer> {
   const base = 'https://generativelanguage.googleapis.com/v1beta';
   const key = apiKey.trim();
 
-  const discoveredGenerateModels: string[] = [];
-  const discoveredImagenModels: string[] = [];
+  const generateModels: string[] = [];
+  const imagenModels: string[] = [];
+  let allCount = 0;
+  let pageToken = '';
 
-  const listRes = await fetch(`${base}/models?key=${encodeURIComponent(key)}`);
-  if (listRes.ok) {
+  for (let page = 0; page < 5; page++) {
+    const listRes = await fetch(
+      `${base}/models?pageSize=1000&key=${encodeURIComponent(key)}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`
+    );
+    if (!listRes.ok) {
+      const errText = await listRes.text();
+      throw new Error(`Khóa Gemini API lỗi (${listRes.status}): ${errText.slice(0, 180)}`);
+    }
     const listData = (await listRes.json()) as {
       models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      nextPageToken?: string;
     };
-    for (const m of listData.models ?? []) {
+    const items = listData.models ?? [];
+    allCount += items.length;
+    for (const m of items) {
       const id = (m.name || '').replace(/^models\//, '');
       const methods = m.supportedGenerationMethods ?? [];
       if (/gemini.*image/i.test(id) && methods.includes('generateContent')) {
-        discoveredGenerateModels.push(id);
+        if (!generateModels.includes(id)) generateModels.push(id);
       } else if (/^imagen/i.test(id) && methods.includes('predict')) {
-        discoveredImagenModels.push(id);
+        if (!imagenModels.includes(id)) imagenModels.push(id);
       }
     }
-  } else if (listRes.status === 400 || listRes.status === 401 || listRes.status === 403) {
-    const errText = await listRes.text();
-    throw new Error(`Khóa Gemini API không hợp lệ (${listRes.status}): ${errText.slice(0, 180)}`);
+    if (!listData.nextPageToken) break;
+    pageToken = listData.nextPageToken;
   }
 
-  const preferredOrder = [
-    'gemini-3.1-flash-image',
-    'gemini-3.1-flash-image-preview',
-    'gemini-2.5-flash-image',
-    'gemini-2.5-flash-image-preview',
-    'gemini-3-pro-image-preview',
-  ];
-  const generateCandidates = Array.from(
-    new Set([
-      ...preferredOrder.filter((m) => discoveredGenerateModels.includes(m)),
-      ...discoveredGenerateModels.filter((m) => !preferredOrder.includes(m)),
-      ...preferredOrder,
-    ])
-  );
+  const rank = (name: string) => {
+    let score = 0;
+    if (name.includes('3.1')) score += 40;
+    else if (name.includes('3.0') || name.includes('gemini-3-')) score += 30;
+    else if (name.includes('2.5')) score += 20;
+    else if (name.includes('4.0')) score += 35;
+    if (name.includes('flash')) score += 8;
+    if (name.includes('fast')) score += 5;
+    if (!name.includes('preview') && !name.includes('exp')) score += 4;
+    return -score;
+  };
+  generateModels.sort((a, b) => rank(a) - rank(b));
+  imagenModels.sort((a, b) => rank(a) - rank(b));
 
-  const preferredImagen = [
-    'imagen-4.0-fast-generate-001',
-    'imagen-4.0-generate-001',
-    'imagen-3.0-generate-002',
-  ];
-  const imagenCandidates = Array.from(
-    new Set([
-      ...preferredImagen.filter((m) => discoveredImagenModels.includes(m)),
-      ...discoveredImagenModels.filter((m) => !preferredImagen.includes(m)),
-    ])
-  );
+  const generateCandidates: string[] = [];
+  const imagenCandidates: string[] = [];
+  if (customModel?.trim()) {
+    if (/^imagen/i.test(customModel.trim())) imagenCandidates.push(customModel.trim());
+    else generateCandidates.push(customModel.trim());
+  }
+  for (const m of generateModels) if (!generateCandidates.includes(m)) generateCandidates.push(m);
+  for (const m of imagenModels) if (!imagenCandidates.includes(m)) imagenCandidates.push(m);
 
-  let lastStatus = 0;
-  let lastMsg = '';
+  if (generateCandidates.length === 0 && imagenCandidates.length === 0) {
+    throw new Error(
+      `Khóa Gemini API hợp lệ (${allCount} model văn bản), nhưng chưa có model vẽ ảnh (Gemini Image / Imagen) nào khả dụng cho khóa này. Hãy bật Billing trên Google AI Studio hoặc chọn Pollinations AI (Miễn phí).`
+    );
+  }
+
+  const attempts: Array<{ model: string; status: number; message: string }> = [];
 
   for (const model of generateCandidates) {
     const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: `Create a character portrait illustration: ${prompt}` }] }],
-        generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
-      }),
-    });
+    for (const modalities of [['TEXT', 'IMAGE'], ['IMAGE']]) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `Create a character portrait illustration: ${prompt}` }] }],
+          generationConfig: { responseModalities: modalities },
+        }),
+      });
 
-    if (res.ok) {
-      const data = (await res.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
-        }>;
-      };
-      const parts = data.candidates?.[0]?.content?.parts ?? [];
-      for (const part of parts) {
-        if (part.inlineData?.data) {
-          return Buffer.from(part.inlineData.data, 'base64');
+      if (res.ok) {
+        const data = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+          }>;
+        };
+        const parts = data.candidates?.[0]?.content?.parts ?? [];
+        for (const part of parts) {
+          if (part.inlineData?.data) {
+            return Buffer.from(part.inlineData.data, 'base64');
+          }
         }
+        attempts.push({ model, status: 200, message: 'Không trả về ảnh.' });
+        break;
       }
-      continue;
-    }
 
-    lastStatus = res.status;
-    try {
-      const j = (await res.json()) as { error?: { message?: string } };
-      lastMsg = j.error?.message || '';
-    } catch {
-      lastMsg = '';
+      let msg = '';
+      try {
+        const j = (await res.json()) as { error?: { message?: string } };
+        msg = j.error?.message || '';
+      } catch {
+        msg = '';
+      }
+      if (res.status === 400 && /modalit/i.test(msg) && modalities.length === 2) continue;
+      attempts.push({ model, status: res.status, message: msg });
+      break;
     }
-    if (res.status === 401 || res.status === 403) break;
   }
 
   for (const model of imagenCandidates) {
@@ -116,29 +136,33 @@ async function generateWithGemini(prompt: string, apiKey: string): Promise<Buffe
     });
 
     if (res.ok) {
-      const data = (await res.json()) as {
-        predictions?: Array<{ bytesBase64Encoded?: string }>;
-      };
+      const data = (await res.json()) as { predictions?: Array<{ bytesBase64Encoded?: string }> };
       const b64 = data.predictions?.[0]?.bytesBase64Encoded;
       if (b64) return Buffer.from(b64, 'base64');
     } else {
-      lastStatus = res.status;
+      let msg = '';
       try {
         const j = (await res.json()) as { error?: { message?: string } };
-        lastMsg = j.error?.message || lastMsg;
+        msg = j.error?.message || '';
       } catch {
-        // ignore
+        msg = '';
       }
+      attempts.push({ model, status: res.status, message: msg });
     }
   }
 
-  if (lastStatus === 429) {
+  const primary =
+    attempts.find((a) => a.status === 429) ||
+    attempts.find((a) => a.status === 403 || a.status === 400) ||
+    attempts[0];
+
+  if (primary?.status === 429) {
     throw new Error(
-      `Gemini hết hạn mức vẽ ảnh miễn phí (429). Google AI Studio hiện giới hạn tạo ảnh ở gói miễn phí hoặc cần bật thanh toán${lastMsg ? ` — ${lastMsg.slice(0, 140)}` : ''}.`
+      `Gemini (${primary.model}) báo hết hạn mức vẽ ảnh miễn phí (429). Hãy bật Billing trên Google AI Studio hoặc chuyển sang Pollinations AI (Miễn phí). Chi tiết: ${primary.message.slice(0, 140)}`
     );
   }
   throw new Error(
-    `Gemini API lỗi (${lastStatus || 'unknown'})${lastMsg ? `: ${lastMsg.slice(0, 180)}` : '. Không tìm thấy model tạo ảnh khả dụng cho khóa API này.'}`
+    `Gemini (${primary?.model || 'N/A'}) lỗi (${primary?.status || 'unknown'}): ${primary?.message?.slice(0, 200) || 'Không rõ nguyên nhân'}`
   );
 }
 
@@ -258,7 +282,7 @@ export async function generateCharacterAIImage(
       if (!settings.geminiApiKey) {
         throw new Error('Chưa nhập Gemini API Key trong Cài đặt.');
       }
-      buffer = await generateWithGemini(input.prompt, settings.geminiApiKey);
+      buffer = await generateWithGemini(input.prompt, settings.geminiApiKey, settings.geminiModel);
       break;
     }
     case 'openai': {

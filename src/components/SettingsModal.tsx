@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Download, KeyRound, Sparkles, Upload, X } from 'lucide-react';
+import { CheckCircle2, Download, KeyRound, RefreshCw, Sparkles, Upload, X } from 'lucide-react';
 import type { AIProvider, AppSettings, StudioDatabase } from '../../shared/types';
-import { api } from '../api';
+import { api, discoverGeminiImageModels } from '../api';
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -18,11 +18,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [aiProvider, setAiProvider] = useState<AIProvider>(settings.aiProvider);
   const [geminiApiKey, setGeminiApiKey] = useState(settings.geminiApiKey ?? '');
+  const [geminiModel, setGeminiModel] = useState(settings.geminiModel ?? '');
+  const [availableGeminiModels, setAvailableGeminiModels] = useState<string[]>([]);
+  const [checkingKey, setCheckingKey] = useState(false);
+  const [keyCheckNote, setKeyCheckNote] = useState('');
   const [openaiApiKey, setOpenaiApiKey] = useState(settings.openaiApiKey ?? '');
   const [huggingfaceToken, setHuggingfaceToken] = useState(settings.huggingfaceToken ?? '');
   const [customSdUrl, setCustomSdUrl] = useState(settings.customSdUrl ?? 'http://127.0.0.1:7860');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+
+  const handleCheckGeminiKey = async () => {
+    setCheckingKey(true);
+    setKeyCheckNote('');
+    try {
+      const res = await discoverGeminiImageModels(geminiApiKey);
+      const all = [...res.generateModels, ...res.imagenModels];
+      setAvailableGeminiModels(all);
+      if (all.length > 0) {
+        setKeyCheckNote(`Khóa hợp lệ! Tìm thấy ${all.length} model vẽ ảnh: ${all.join(', ')}`);
+      } else {
+        setKeyCheckNote(
+          `Khóa hợp lệ (${res.allCount} model văn bản), nhưng Google chưa mở model vẽ ảnh cho khóa này. Bạn có thể chọn Pollinations AI (Miễn phí) thay thế.`
+        );
+      }
+    } catch (err) {
+      setAvailableGeminiModels([]);
+      setKeyCheckNote(err instanceof Error ? err.message : 'Không kiểm tra được khóa.');
+    } finally {
+      setCheckingKey(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,6 +58,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const updated = await api.updateSettings({
         aiProvider,
         geminiApiKey: geminiApiKey.trim(),
+        geminiModel: geminiModel.trim(),
         openaiApiKey: openaiApiKey.trim(),
         huggingfaceToken: huggingfaceToken.trim(),
         customSdUrl: customSdUrl.trim(),
@@ -114,18 +141,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {aiProvider === 'gemini' && (
-            <div>
-              <label className="flex items-center gap-1.5 text-sm font-medium text-stone-700 mb-1.5">
-                <KeyRound className="w-4 h-4 text-amber-700" />
-                Gemini API Key
-              </label>
-              <input
-                type="password"
-                value={geminiApiKey}
-                onChange={(e) => setGeminiApiKey(e.target.value)}
-                placeholder="AIza..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white text-sm"
-              />
+            <div className="space-y-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200/80">
+              <div>
+                <label className="flex items-center gap-1.5 text-sm font-medium text-stone-700 mb-1.5">
+                  <KeyRound className="w-4 h-4 text-amber-700" />
+                  Gemini API Key
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={geminiApiKey}
+                    onChange={(e) => setGeminiApiKey(e.target.value)}
+                    placeholder="AIza..."
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={checkingKey || !geminiApiKey.trim()}
+                    onClick={() => void handleCheckGeminiKey()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-700/40 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 disabled:opacity-45 shrink-0"
+                  >
+                    {checkingKey ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    Kiểm tra khóa
+                  </button>
+                </div>
+              </div>
+
+              {keyCheckNote && (
+                <div className="text-xs leading-relaxed px-3 py-2 rounded-lg bg-white border border-stone-200 text-stone-700">
+                  {keyCheckNote}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-stone-600 mb-1">
+                  Model vẽ ảnh Gemini (để trống = tự động chọn model khả dụng)
+                </label>
+                {availableGeminiModels.length > 0 ? (
+                  <select
+                    value={geminiModel}
+                    onChange={(e) => setGeminiModel(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
+                  >
+                    <option value="">Tự động chọn model mới nhất ({availableGeminiModels[0]})</option>
+                    {availableGeminiModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={geminiModel}
+                    onChange={(e) => setGeminiModel(e.target.value)}
+                    placeholder="Tự động dò theo khóa API (khuyên dùng)"
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
+                  />
+                )}
+              </div>
             </div>
           )}
 
