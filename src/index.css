@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    --font-serif: 'Lora', Georgia, 'Times New Roman', serif;
+    --font-display: 'Playfair Display', 'Lora', Georgia, serif;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #faf8f5;
+    color: #1c1917;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-serif-prose {
+  font-family: var(--font-serif);
+}
+
+.font-sans-prose {
+  font-family: var(--font-sans);
+}
+
+/* Literary Editor Styles */
+.prose-editor {
+  outline: none;
+  min-height: 55vh;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.prose-editor p {
+  margin-bottom: 1.05em;
+}
+
+.prose-editor blockquote {
+  border-left: 3px solid #b45309;
+  padding-left: 1.15em;
+  margin: 1.25em 0;
+  font-style: italic;
+  opacity: 0.88;
+}
+
+.prose-editor hr.scene-break {
+  border: none;
+  text-align: center;
+  margin: 2em 0;
+  height: 1.5em;
+}
+
+.prose-editor hr.scene-break::before {
+  content: '*   *   *';
+  letter-spacing: 0.6em;
+  font-size: 0.95em;
+  opacity: 0.55;
+}
+
+.prose-editor:empty::before {
+  content: attr(data-placeholder);
+  opacity: 0.38;
+  pointer-events: none;
+  font-style: italic;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.45);
+}
+
+/* Subtle paper grain overlay for studio aesthetics */
+.paper-texture {
+  background-image: radial-gradient(rgba(120, 100, 75, 0.04) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+

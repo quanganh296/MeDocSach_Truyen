@@ -1,0 +1,223 @@
+import type { AppSettings, AIProvider } from '../shared/types.js';
+import { saveBufferImage } from './storage.js';
+
+export interface GenerateAIImageInput {
+  prompt: string;
+  provider?: AIProvider;
+  seed?: number;
+}
+
+export interface GenerateAIImageResult {
+  imageUrl: string;
+  providerUsed: AIProvider;
+}
+
+async function generateWithGemini(prompt: string, apiKey: string): Promise<Buffer> {
+  // Try Imagen 3 / Gemini image generation API
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instances: [{ prompt }],
+      parameters: {
+        sampleCount: 1,
+        aspectRatio: '3:4',
+      },
+    }),
+  });
+
+  if (res.ok) {
+    const data = (await res.json()) as {
+      predictions?: Array<{ bytesBase64Encoded?: string }>;
+    };
+    const b64 = data.predictions?.[0]?.bytesBase64Encoded;
+    if (b64) {
+      return Buffer.from(b64, 'base64');
+    }
+  }
+
+  // Fallback to Gemini 2.0 Flash Image Generation if Imagen endpoint isn't enabled on the key
+  const flashUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp-image-generation:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const flashRes = await fetch(flashUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: `Generate a character portrait illustration: ${prompt}` }] }],
+      generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+    }),
+  });
+
+  if (!flashRes.ok) {
+    const errText = await flashRes.text();
+    throw new Error(`Gemini API lỗi (${flashRes.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const flashData = (await flashRes.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+    }>;
+  };
+  const parts = flashData.candidates?.[0]?.content?.parts ?? [];
+  for (const part of parts) {
+    if (part.inlineData?.data) {
+      return Buffer.from(part.inlineData.data, 'base64');
+    }
+  }
+  throw new Error('Gemini không trả về dữ liệu hình ảnh.');
+}
+
+async function generateWithOpenAI(prompt: string, apiKey: string): Promise<Buffer> {
+  const res = await fetch('https://api.openai.com/v1/images/generations', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: 'dall-e-3',
+      prompt,
+      n: 1,
+      size: '1024x1024',
+      response_format: 'b64_json',
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`OpenAI API lỗi (${res.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const data = (await res.json()) as { data?: Array<{ b64_json?: string }> };
+  const b64 = data.data?.[0]?.b64_json;
+  if (!b64) {
+    throw new Error('OpenAI không trả về dữ liệu ảnh.');
+  }
+  return Buffer.from(b64, 'base64');
+}
+
+async function generateWithHuggingFace(prompt: string, token: string): Promise<Buffer> {
+  const res = await fetch(
+    'https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ inputs: prompt }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`HuggingFace API lỗi (${res.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const arrayBuffer = await res.arrayBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+async function generateWithPollinations(prompt: string, seed: number): Promise<Buffer> {
+  const encoded = encodeURIComponent(prompt);
+  const url = `https://image.pollinations.ai/prompt/${encoded}?width=768&height=1024&seed=${seed}&nologo=true`;
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': 'WebVietTruyen-Studio/1.0',
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Dịch vụ Pollinations đang bận hoặc giới hạn (${res.status}). Hãy dùng chế độ Chân dung Studio có sẵn hoặc cấu hình API Key trong Cài đặt.`);
+  }
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.startsWith('image/')) {
+    throw new Error('Dịch vụ vẽ AI miễn phí không trả về hình ảnh hợp lệ. Vui lòng thử lại hoặc dùng API Key riêng.');
+  }
+  const arrayBuffer = await res.arrayBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+async function generateWithCustomSD(prompt: string, baseUrl: string, seed: number): Promise<Buffer> {
+  const endpoint = `${baseUrl.replace(/\/+$/, '')}/sdapi/v1/txt2img`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt,
+      negative_prompt: 'lowres, blurry, bad anatomy, deformed, extra limbs, text, watermark',
+      steps: 24,
+      width: 640,
+      height: 832,
+      seed,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Stable Diffusion WebUI lỗi (${res.status}). Hãy chắc chắn bạn đã bật cờ --api.`);
+  }
+  const data = (await res.json()) as { images?: string[] };
+  const b64 = data.images?.[0];
+  if (!b64) {
+    throw new Error('Stable Diffusion không trả về dữ liệu hình ảnh.');
+  }
+  return Buffer.from(b64, 'base64');
+}
+
+export async function generateCharacterAIImage(
+  input: GenerateAIImageInput,
+  settings: AppSettings
+): Promise<GenerateAIImageResult> {
+  const provider = input.provider ?? settings.aiProvider;
+  const seed = input.seed ?? Math.floor(Math.random() * 999999);
+
+  if (provider === 'none') {
+    throw new Error(
+      'Chưa chọn nhà cung cấp vẽ AI nâng cao. Hãy mở Cài đặt AI để chọn Pollinations (miễn phí) hoặc nhập API Key Gemini / OpenAI / HuggingFace / Stable Diffusion.'
+    );
+  }
+
+  let buffer: Buffer;
+  let ext = 'png';
+
+  switch (provider) {
+    case 'gemini': {
+      if (!settings.geminiApiKey) {
+        throw new Error('Chưa nhập Gemini API Key trong Cài đặt.');
+      }
+      buffer = await generateWithGemini(input.prompt, settings.geminiApiKey);
+      break;
+    }
+    case 'openai': {
+      if (!settings.openaiApiKey) {
+        throw new Error('Chưa nhập OpenAI API Key trong Cài đặt.');
+      }
+      buffer = await generateWithOpenAI(input.prompt, settings.openaiApiKey);
+      break;
+    }
+    case 'huggingface': {
+      if (!settings.huggingfaceToken) {
+        throw new Error('Chưa nhập HuggingFace Token trong Cài đặt.');
+      }
+      buffer = await generateWithHuggingFace(input.prompt, settings.huggingfaceToken);
+      ext = 'jpg';
+      break;
+    }
+    case 'pollinations': {
+      buffer = await generateWithPollinations(input.prompt, seed);
+      ext = 'jpg';
+      break;
+    }
+    case 'custom_sd': {
+      if (!settings.customSdUrl) {
+        throw new Error('Chưa nhập địa chỉ Stable Diffusion WebUI trong Cài đặt.');
+      }
+      buffer = await generateWithCustomSD(input.prompt, settings.customSdUrl, seed);
+      break;
+    }
+    default:
+      throw new Error('Nhà cung cấp AI không được hỗ trợ.');
+  }
+
+  const imageUrl = saveBufferImage(buffer, ext, 'ai-char');
+  return { imageUrl, providerUsed: provider };
+}
+
