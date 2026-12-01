@@ -8,7 +8,6 @@ export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const WORKSPACES_DIR = path.join(DATA_DIR, 'workspaces');
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  aiProvider: 'none',
   editorTheme: 'paper',
   editorFont: 'serif',
   editorFontSize: 18,
@@ -18,7 +17,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
 function createEmptyDatabase(): StudioDatabase {
   return {
     works: [],
-    characters: [],
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -53,7 +51,6 @@ export function readDatabase(ownerKey = 'guest'): StudioDatabase {
     const parsed = JSON.parse(raw) as Partial<StudioDatabase>;
     return {
       works: Array.isArray(parsed.works) ? parsed.works : [],
-      characters: Array.isArray(parsed.characters) ? parsed.characters : [],
       settings: {
         ...DEFAULT_SETTINGS,
         ...(parsed.settings ?? {}),
@@ -74,7 +71,7 @@ export function writeDatabase(db: StudioDatabase, ownerKey = 'guest'): void {
   fs.renameSync(tempFile, dbFile);
 }
 
-export function saveBase64Image(base64Data: string, prefix = 'char'): string {
+export function saveBase64Image(base64Data: string, prefix = 'cover'): string {
   ensureStorageDirs();
   const match = base64Data.match(/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,(.+)$/i);
   let ext = 'png';
@@ -86,15 +83,6 @@ export function saveBase64Image(base64Data: string, prefix = 'char'): string {
   const filename = `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
   const fullPath = path.join(UPLOADS_DIR, filename);
   fs.writeFileSync(fullPath, Buffer.from(payload, 'base64'));
-  return `/uploads/${filename}`;
-}
-
-export function saveBufferImage(buffer: Buffer, ext = 'png', prefix = 'ai-char'): string {
-  ensureStorageDirs();
-  const safeExt = ext.replace(/[^a-z0-9]/gi, '') || 'png';
-  const filename = `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${safeExt}`;
-  const fullPath = path.join(UPLOADS_DIR, filename);
-  fs.writeFileSync(fullPath, buffer);
   return `/uploads/${filename}`;
 }
 

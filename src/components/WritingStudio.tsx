@@ -22,21 +22,17 @@ import {
   PanelRightOpen,
   Plus,
   Quote,
-  Sparkles,
   Trash2,
   Underline,
-  Users,
 } from 'lucide-react';
 import type {
   AppSettings,
   Chapter,
   ChapterStatus,
-  CharacterProfile,
   EditorTheme,
   Work,
 } from '../../shared/types';
 import { api } from '../api';
-import { CharacterPortrait } from '../engine/CharacterPortrait';
 import {
   exportWorkAsHtmlBook,
   exportWorkAsMarkdown,
@@ -45,14 +41,11 @@ import {
 
 interface WritingStudioProps {
   work: Work;
-  allCharacters: CharacterProfile[];
   settings: AppSettings;
   onBack: () => void;
   onWorkUpdated: (work: Work) => void;
   onEditWorkMeta: (work: Work) => void;
   onSettingsUpdated: (settings: AppSettings) => void;
-  onOpenCharacterStudioForWork: (workId: string, editCharacter?: CharacterProfile) => void;
-  onCharacterUpdated: (character: CharacterProfile) => void;
 }
 
 const THEME_STYLES: Record<
@@ -118,21 +111,18 @@ function countWords(html: string): number {
 
 export const WritingStudio: React.FC<WritingStudioProps> = ({
   work,
-  allCharacters,
   settings,
   onBack,
   onWorkUpdated,
   onEditWorkMeta,
   onSettingsUpdated,
-  onOpenCharacterStudioForWork,
-  onCharacterUpdated,
 }) => {
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(
     work.chapters[0]?.id ?? null
   );
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
-  const [rightTab, setRightTab] = useState<'characters' | 'notes' | 'export'>('characters');
+  const [rightTab, setRightTab] = useState<'notes' | 'export'>('notes');
   const [focusMode, setFocusMode] = useState(false);
 
   const [chapterTitle, setChapterTitle] = useState('');
@@ -141,7 +131,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
   const [liveWordCount, setLiveWordCount] = useState(0);
   const [workNotes, setWorkNotes] = useState(work.notes || '');
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved');
-  const [expandedCharId, setExpandedCharId] = useState<string | null>(null);
 
   const editorRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -155,17 +144,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
     [work.chapters, selectedChapterId]
   );
 
-  const linkedCharacters = useMemo(
-    () => allCharacters.filter((c) => c.workId === work.id),
-    [allCharacters, work.id]
-  );
-
-  const unlinkedCharacters = useMemo(
-    () => allCharacters.filter((c) => c.workId !== work.id),
-    [allCharacters, work.id]
-  );
-
-  // Sync editor DOM ONLY when switching to a different chapter
   useEffect(() => {
     const nextId = activeChapter?.id ?? null;
     if (nextId !== activeChapterIdRef.current) {
@@ -232,7 +210,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
     [activeChapter, chapterTitle, chapterSummary, chapterStatus, persistChapterNow]
   );
 
-  // Keyboard shortcut Ctrl+S to save immediately
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -332,17 +309,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
     scheduleChapterSave();
   };
 
-  const handleLinkExistingCharacter = async (charId: string) => {
-    if (!charId) return;
-    const updated = await api.updateCharacter(charId, { workId: work.id });
-    onCharacterUpdated(updated);
-  };
-
-  const handleUnlinkCharacter = async (charId: string) => {
-    const updated = await api.updateCharacter(charId, { workId: null });
-    onCharacterUpdated(updated);
-  };
-
   const totalWorkWords = useMemo(() => {
     return work.chapters.reduce((acc, c) => {
       if (activeChapter && c.id === activeChapter.id) return acc + liveWordCount;
@@ -394,7 +360,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
 
         {/* Center/Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Save indicator */}
           <span className={`hidden md:inline-flex items-center gap-1 text-xs px-2 ${theme.muted}`}>
             {saveState === 'saving' ? (
               'Đang lưu...'
@@ -408,7 +373,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
             )}
           </span>
 
-          {/* Theme Switcher */}
           <div className={`inline-flex items-center rounded-lg border ${theme.border} p-0.5 text-[11px]`}>
             {(
               [
@@ -432,7 +396,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
             ))}
           </div>
 
-          {/* Font Family & Size */}
           <div className={`hidden sm:inline-flex items-center rounded-lg border ${theme.border} p-0.5 text-xs`}>
             <button
               type="button"
@@ -473,7 +436,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
             </button>
           </div>
 
-          {/* Zen / Focus mode */}
           <button
             type="button"
             onClick={() => setFocusMode((v) => !v)}
@@ -487,7 +449,7 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
             <button
               type="button"
               onClick={() => setRightOpen((v) => !v)}
-              title="Ẩn/hiện bảng nhân vật & ghi chú"
+              title="Ẩn/hiện bảng ghi chú & xuất bản"
               className={`p-1.5 rounded-lg hover:bg-black/5 transition ${theme.muted}`}
             >
               {rightOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
@@ -593,7 +555,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
               )}
             </div>
 
-            {/* Work Word Goal Progress */}
             <div className={`p-3.5 border-t ${theme.border} text-xs`}>
               <div className="flex justify-between mb-1.5">
                 <span className={theme.muted}>Tổng tác phẩm</span>
@@ -721,7 +682,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
                   </button>
                 </div>
 
-                {/* Chapter status selector */}
                 <select
                   value={chapterStatus}
                   onChange={(e) => {
@@ -768,7 +728,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
                 </div>
               </div>
 
-              {/* Bottom Status Bar */}
               <footer className={`h-9 shrink-0 border-t ${theme.border} px-4 flex items-center justify-between text-xs ${theme.muted}`}>
                 <div className="flex items-center gap-4">
                   <span>Chương này: {liveWordCount.toLocaleString('vi-VN')} từ</span>
@@ -780,22 +739,10 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
           )}
         </main>
 
-        {/* RIGHT CONTEXTUAL SIDEBAR: CHARACTERS / NOTES / EXPORT */}
+        {/* RIGHT CONTEXTUAL SIDEBAR: NOTES / EXPORT */}
         {!focusMode && rightOpen && (
           <aside className={`w-80 shrink-0 border-l ${theme.border} ${theme.sidebar} flex flex-col`}>
-            <div className={`grid grid-cols-3 border-b ${theme.border} text-xs font-medium`}>
-              <button
-                type="button"
-                onClick={() => setRightTab('characters')}
-                className={`py-3 flex items-center justify-center gap-1.5 border-b-2 transition ${
-                  rightTab === 'characters'
-                    ? 'border-amber-700 text-amber-700'
-                    : `border-transparent ${theme.muted}`
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" />
-                Nhân vật
-              </button>
+            <div className={`grid grid-cols-2 border-b ${theme.border} text-xs font-medium`}>
               <button
                 type="button"
                 onClick={() => setRightTab('notes')}
@@ -806,7 +753,7 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
                 }`}
               >
                 <NotebookPen className="w-3.5 h-3.5" />
-                Ghi chú
+                Ghi chú &amp; Dàn ý
               </button>
               <button
                 type="button"
@@ -823,133 +770,6 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {rightTab === 'characters' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCharacterStudioForWork(work.id)}
-                    className="w-full py-2.5 px-3.5 rounded-xl bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 transition flex items-center justify-center gap-1.5 shadow-xs"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    Tạo nhân vật từ mô tả
-                  </button>
-
-                  {unlinkedCharacters.length > 0 && (
-                    <div>
-                      <select
-                        defaultValue=""
-                        onChange={(e) => {
-                          void handleLinkExistingCharacter(e.target.value);
-                          e.target.value = '';
-                        }}
-                        className={`w-full text-xs px-3 py-2 rounded-xl border ${theme.border} ${theme.inputBg}`}
-                      >
-                        <option value="">+ Gắn nhân vật đã tạo từ Kho...</option>
-                        {unlinkedCharacters.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} {c.role ? `(${c.role})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {linkedCharacters.length === 0 ? (
-                    <div className={`py-10 px-3 text-center text-xs ${theme.muted} border border-dashed ${theme.border} rounded-xl`}>
-                      Chưa có nhân vật nào gắn với tác phẩm này. Hãy miêu tả nhân vật để trang tự
-                      tạo hình và lưu hồ sơ tại đây để dễ đối chiếu khi viết.
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {linkedCharacters.map((char) => {
-                        const expanded = expandedCharId === char.id;
-                        return (
-                          <div
-                            key={char.id}
-                            className={`rounded-xl border ${theme.border} overflow-hidden ${theme.inputBg}`}
-                          >
-                            <div
-                              onClick={() => setExpandedCharId(expanded ? null : char.id)}
-                              className="p-3 flex items-center gap-3 cursor-pointer hover:bg-black/5 transition"
-                            >
-                              <div className="w-12 h-14 rounded-lg overflow-hidden shrink-0 border border-black/10 bg-stone-900">
-                                {char.portraitMode !== 'studio' && char.aiImageUrl ? (
-                                  <img
-                                    src={char.aiImageUrl}
-                                    alt={char.name}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <CharacterPortrait traits={char.traits} className="w-full h-full" />
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="font-semibold text-sm truncate">{char.name}</div>
-                                <div className={`text-xs truncate ${theme.muted}`}>
-                                  {char.role || 'Nhân vật'} {char.ageText ? `· ${char.ageText}` : ''}
-                                </div>
-                                <div className="flex items-center gap-1.5 mt-1.5">
-                                  <span
-                                    title={`Tóc: ${char.traits.hairColorName}`}
-                                    className="w-3 h-3 rounded-full border border-black/20"
-                                    style={{ backgroundColor: char.traits.hairColor }}
-                                  />
-                                  <span
-                                    title={`Mắt: ${char.traits.eyeColorName}`}
-                                    className="w-3 h-3 rounded-full border border-black/20"
-                                    style={{ backgroundColor: char.traits.eyeColor }}
-                                  />
-                                  <span
-                                    title={`Trang phục: ${char.traits.outfitPrimaryColorName}`}
-                                    className="w-3 h-3 rounded-full border border-black/20"
-                                    style={{ backgroundColor: char.traits.outfitPrimaryColor }}
-                                  />
-                                </div>
-                              </div>
-                            </div>
-
-                            {expanded && (
-                              <div className={`px-3 pb-3 pt-2 border-t ${theme.border} space-y-2 text-xs`}>
-                                <p className={`leading-relaxed ${theme.muted}`}>{char.description}</p>
-                                {char.personality.length > 0 && (
-                                  <div className="flex flex-wrap gap-1">
-                                    {char.personality.map((p) => (
-                                      <span
-                                        key={p}
-                                        className="px-2 py-0.5 rounded-full bg-amber-700/15 text-amber-800 dark:text-amber-300 text-[11px]"
-                                      >
-                                        {p}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                                <div className="flex items-center gap-2 pt-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenCharacterStudioForWork(work.id, char)}
-                                    className="text-amber-700 hover:underline font-medium"
-                                  >
-                                    Chỉnh sửa hình ảnh
-                                  </button>
-                                  <span className="opacity-30">·</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleUnlinkCharacter(char.id)}
-                                    className="text-rose-600 hover:underline"
-                                  >
-                                    Gỡ khỏi truyện
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              )}
-
               {rightTab === 'notes' && (
                 <div className="space-y-4">
                   {activeChapter && (
@@ -972,13 +792,13 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider opacity-70 mb-1.5">
-                      Dàn ý &amp; Bối cảnh toàn tác phẩm
+                      Dàn ý, Nhân vật &amp; Bối cảnh
                     </label>
                     <textarea
-                      rows={12}
+                      rows={14}
                       value={workNotes}
                       onChange={(e) => handleWorkNotesChange(e.target.value)}
-                      placeholder="Ghi lại tuyến cốt truyện, thế giới quan, quy tắc phép thuật, mốc thời gian..."
+                      placeholder="Ghi lại tuyến cốt truyện, nhân vật, thế giới quan, mốc thời gian..."
                       className={`w-full p-3 rounded-xl border ${theme.border} ${theme.inputBg} text-xs leading-relaxed focus:outline-none focus:border-amber-700`}
                     />
                   </div>
@@ -1036,4 +856,3 @@ export const WritingStudio: React.FC<WritingStudioProps> = ({
     </div>
   );
 };
-

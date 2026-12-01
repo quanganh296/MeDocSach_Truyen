@@ -1,24 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Feather, LogIn, LogOut, Plus, Settings, Sparkles } from 'lucide-react';
-import type {
-  AppSettings,
-  CharacterProfile,
-  StudioDatabase,
-  UserPublic,
-  Work,
-} from '../shared/types';
+import { Database, Feather, LogIn, LogOut, Plus } from 'lucide-react';
+import type { AppSettings, StudioDatabase, UserPublic, Work } from '../shared/types';
 import { api, isGuestModeActive, setGuestModeActive } from './api';
 import { LibraryView } from './components/LibraryView';
 import { CreateWorkModal } from './components/CreateWorkModal';
 import { WritingStudio } from './components/WritingStudio';
-import { CharacterStudio } from './components/CharacterStudio';
 import { SettingsModal } from './components/SettingsModal';
 import { AuthView } from './components/AuthView';
 
-type ViewMode = 'library' | 'editor' | 'characters';
+type ViewMode = 'library' | 'editor';
 
 const INITIAL_SETTINGS: AppSettings = {
-  aiProvider: 'none',
   editorTheme: 'paper',
   editorFont: 'serif',
   editorFontSize: 18,
@@ -32,15 +24,12 @@ export const App: React.FC = () => {
   const [authModalTab, setAuthModalTab] = useState<'login' | 'register' | null>(null);
 
   const [works, setWorks] = useState<Work[]>([]);
-  const [characters, setCharacters] = useState<CharacterProfile[]>([]);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
   const [view, setView] = useState<ViewMode>('library');
   const [activeWorkId, setActiveWorkId] = useState<string | null>(null);
-  const [charStudioContextWorkId, setCharStudioContextWorkId] = useState<string | null>(null);
-  const [charStudioEditTarget, setCharStudioEditTarget] = useState<CharacterProfile | null>(null);
 
   const [showCreateWorkModal, setShowCreateWorkModal] = useState(false);
   const [editingWorkModalTarget, setEditingWorkModalTarget] = useState<Work | null>(null);
@@ -52,13 +41,10 @@ export const App: React.FC = () => {
     try {
       const data = await api.getState();
       setWorks(data.works);
-      setCharacters(data.characters);
       setSettings(data.settings);
     } catch (err) {
       setLoadError(
-        err instanceof Error
-          ? err.message
-          : 'Không thể tải dữ liệu không gian sáng tác.'
+        err instanceof Error ? err.message : 'Không thể tải dữ liệu không gian sáng tác.'
       );
     } finally {
       setLoading(false);
@@ -114,7 +100,6 @@ export const App: React.FC = () => {
     setUser(null);
     setGuestMode(false);
     setWorks([]);
-    setCharacters([]);
     setActiveWorkId(null);
     setView('library');
   };
@@ -134,39 +119,19 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteWork = async (work: Work) => {
-    if (
-      !window.confirm(
-        `Bạn có chắc muốn xóa tác phẩm "${work.title}"? Các nhân vật thuộc truyện vẫn sẽ được giữ lại trong Kho nhân vật.`
-      )
-    ) {
+    if (!window.confirm(`Bạn có chắc muốn xóa tác phẩm "${work.title}"?`)) {
       return;
     }
     await api.deleteWork(work.id);
     setWorks((prev) => prev.filter((w) => w.id !== work.id));
-    setCharacters((prev) =>
-      prev.map((c) => (c.workId === work.id ? { ...c, workId: null } : c))
-    );
     if (activeWorkId === work.id) {
       setActiveWorkId(null);
       setView('library');
     }
   };
 
-  const handleCharacterSaved = (char: CharacterProfile, isNew: boolean) => {
-    if (isNew) {
-      setCharacters((prev) => [char, ...prev]);
-    } else {
-      setCharacters((prev) => prev.map((c) => (c.id === char.id ? char : c)));
-    }
-  };
-
-  const handleCharacterDeleted = (charId: string) => {
-    setCharacters((prev) => prev.filter((c) => c.id !== charId));
-  };
-
   const handleRestoredDb = (db: StudioDatabase) => {
     setWorks(db.works);
-    setCharacters(db.characters);
     setSettings(db.settings);
     setActiveWorkId(null);
     setView('library');
@@ -180,7 +145,6 @@ export const App: React.FC = () => {
     );
   }
 
-  // Show clean Login / Register screen when not signed in and not in Guest mode
   if (!user && !guestMode) {
     return (
       <AuthView
@@ -190,13 +154,11 @@ export const App: React.FC = () => {
     );
   }
 
-  // Fullscreen Writing Studio mode
   if (view === 'editor' && activeWork) {
     return (
       <>
         <WritingStudio
           work={activeWork}
-          allCharacters={characters}
           settings={settings}
           onBack={() => setView('library')}
           onWorkUpdated={(updated) =>
@@ -207,14 +169,6 @@ export const App: React.FC = () => {
             setShowCreateWorkModal(true);
           }}
           onSettingsUpdated={setSettings}
-          onOpenCharacterStudioForWork={(workId, editChar) => {
-            setCharStudioContextWorkId(workId);
-            setCharStudioEditTarget(editChar ?? null);
-            setView('characters');
-          }}
-          onCharacterUpdated={(updated) =>
-            setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
-          }
         />
 
         {showCreateWorkModal && (
@@ -241,11 +195,7 @@ export const App: React.FC = () => {
           {/* Brand */}
           <button
             type="button"
-            onClick={() => {
-              setCharStudioContextWorkId(null);
-              setCharStudioEditTarget(null);
-              setView('library');
-            }}
+            onClick={() => setView('library')}
             className="flex items-center gap-2.5 text-left group shrink-0"
           >
             <div className="w-9 h-9 rounded-xl bg-stone-900 text-amber-100 flex items-center justify-center shadow-xs group-hover:bg-amber-900 transition">
@@ -255,58 +205,11 @@ export const App: React.FC = () => {
               <div className="font-display text-lg font-semibold leading-none tracking-tight text-stone-900">
                 Mực &amp; Trang
               </div>
-              <div className="text-[11px] text-stone-500 mt-0.5 hidden lg:block">
+              <div className="text-[11px] text-stone-500 mt-0.5 hidden sm:block">
                 Không gian sáng tác truyện &amp; tiểu thuyết
               </div>
             </div>
           </button>
-
-          {/* Primary Nav Tabs */}
-          <nav className="flex items-center gap-1 bg-stone-200/60 p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => {
-                setCharStudioContextWorkId(null);
-                setCharStudioEditTarget(null);
-                setView('library');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${
-                view === 'library'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>Tủ sách</span>
-              {works.length > 0 && (
-                <span className="ml-0.5 px-1.5 rounded-full bg-stone-100 text-stone-600 text-[11px]">
-                  {works.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setCharStudioContextWorkId(null);
-                setCharStudioEditTarget(null);
-                setView('characters');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${
-                view === 'characters'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              <Sparkles className="w-4 h-4 text-amber-700" />
-              <span>Tạo nhân vật</span>
-              {characters.length > 0 && (
-                <span className="ml-0.5 px-1.5 rounded-full bg-stone-100 text-stone-600 text-[11px]">
-                  {characters.length}
-                </span>
-              )}
-            </button>
-          </nav>
 
           {/* Right Quick Actions & Account */}
           <div className="flex items-center gap-2">
@@ -316,19 +219,19 @@ export const App: React.FC = () => {
                 setEditingWorkModalTarget(null);
                 setShowCreateWorkModal(true);
               }}
-              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-900 text-amber-50 text-xs font-medium hover:bg-stone-800 transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-900 text-amber-50 text-xs font-medium hover:bg-stone-800 transition"
             >
               <Plus className="w-4 h-4" />
-              Viết mới
+              <span className="hidden sm:inline">Viết mới</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowSettingsModal(true)}
-              title="Cài đặt AI & Sao lưu dữ liệu"
+              title="Sao lưu & Khôi phục dữ liệu"
               className="p-2 rounded-xl border border-stone-200 bg-white text-stone-600 hover:text-stone-900 hover:border-stone-300 transition"
             >
-              <Settings className="w-4 h-4" />
+              <Database className="w-4 h-4" />
             </button>
 
             {user ? (
@@ -339,7 +242,7 @@ export const App: React.FC = () => {
                 >
                   {authorInitial}
                 </div>
-                <span className="hidden sm:inline text-xs font-medium text-stone-800 max-w-[110px] truncate pr-1">
+                <span className="hidden sm:inline text-xs font-medium text-stone-800 max-w-[120px] truncate pr-1">
                   {user.displayName}
                 </span>
                 <button
@@ -383,10 +286,9 @@ export const App: React.FC = () => {
               Thử lại
             </button>
           </div>
-        ) : view === 'library' ? (
+        ) : (
           <LibraryView
             works={works}
-            characters={characters}
             onOpenWork={(id) => {
               setActiveWorkId(id);
               setView('editor');
@@ -400,27 +302,6 @@ export const App: React.FC = () => {
               setShowCreateWorkModal(true);
             }}
             onDeleteWork={(w) => void handleDeleteWork(w)}
-            onOpenCharacterStudio={() => {
-              setCharStudioContextWorkId(null);
-              setCharStudioEditTarget(null);
-              setView('characters');
-            }}
-          />
-        ) : (
-          <CharacterStudio
-            key={`${charStudioContextWorkId ?? 'global'}_${charStudioEditTarget?.id ?? 'new'}`}
-            works={works}
-            characters={characters}
-            settings={settings}
-            defaultWorkId={charStudioContextWorkId}
-            initialEditCharacter={charStudioEditTarget}
-            onReturnToWork={(wid) => {
-              setActiveWorkId(wid);
-              setView('editor');
-            }}
-            onOpenSettings={() => setShowSettingsModal(true)}
-            onCharacterSaved={handleCharacterSaved}
-            onCharacterDeleted={handleCharacterDeleted}
           />
         )}
       </div>
@@ -439,9 +320,7 @@ export const App: React.FC = () => {
 
       {showSettingsModal && (
         <SettingsModal
-          settings={settings}
           onClose={() => setShowSettingsModal(false)}
-          onSaved={setSettings}
           onRestored={handleRestoredDb}
         />
       )}

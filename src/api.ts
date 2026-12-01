@@ -1,9 +1,7 @@
 import type {
-  AIProvider,
   AppSettings,
   AuthResponse,
   Chapter,
-  CharacterProfile,
   StudioDatabase,
   UserPublic,
   Work,
@@ -17,7 +15,6 @@ const TOKEN_STORAGE_KEY = 'muc_va_trang_auth_token';
 const GUEST_MODE_KEY = 'muc_va_trang_guest_mode';
 
 const DEFAULT_SETTINGS: AppSettings = {
-  aiProvider: 'none',
   editorTheme: 'paper',
   editorFont: 'serif',
   editorFontSize: 18,
@@ -37,7 +34,6 @@ interface BrowserAccount {
 function createEmptyDb(): StudioDatabase {
   return {
     works: [],
-    characters: [],
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -63,7 +59,6 @@ async function hashPasswordBrowser(password: string, salt: string): Promise<stri
     const digest = await crypto.subtle.digest('SHA-256', data);
     return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   }
-  // Fallback deterministic hash if subtle crypto is unavailable
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < payload.length; i++) {
@@ -101,7 +96,7 @@ export function setStoredToken(token: string | null): void {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
-    // ignore storage restrictions
+    // ignore
   }
 }
 
@@ -122,7 +117,6 @@ export function setGuestModeActive(active: boolean): void {
   }
 }
 
-// Detect whether Express backend is running or if hosted statically (e.g. GitHub Pages)
 let backendMode: 'unknown' | 'server' | 'browser' = 'unknown';
 
 function isLikelyStaticHost(): boolean {
@@ -232,7 +226,6 @@ async function readBrowserDb(): Promise<StudioDatabase> {
   if (data) {
     return {
       works: Array.isArray(data.works) ? data.works : [],
-      characters: Array.isArray(data.characters) ? data.characters : [],
       settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
     };
   }
@@ -268,302 +261,6 @@ async function serverRequest<T>(url: string, options?: RequestInit): Promise<T> 
     throw new Error(message);
   }
   return (await res.json()) as T;
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-
-export interface DiscoveredGeminiModels {
-  generateModels: string[];
-  imagenModels: string[];
-  allCount: number;
-}
-
-export async function discoverGeminiImageModels(apiKey: string): Promise<DiscoveredGeminiModels> {
-  const key = apiKey.trim();
-  if (!key) throw new Error('Vui lòng nhập Gemini API Key.');
-  const base = 'https://generativelanguage.googleapis.com/v1beta';
-
-  const generateModels: string[] = [];
-  const imagenModels: string[] = [];
-  let allCount = 0;
-  let pageToken = '';
-
-  for (let page = 0; page < 5; page++) {
-    const url = `${base}/models?pageSize=1000&key=${encodeURIComponent(key)}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      let detail = '';
-      try {
-        const j = (await res.json()) as { error?: { message?: string } };
-        detail = j.error?.message ? `: ${j.error.message}` : '';
-      } catch {
-        // ignore
-      }
-      throw new Error(`Khóa Gemini API lỗi (${res.status})${detail}`);
-    }
-    const data = (await res.json()) as {
-      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
-      nextPageToken?: string;
-    };
-    const list = data.models ?? [];
-    allCount += list.length;
-    for (const m of list) {
-      const id = (m.name || '').replace(/^models\//, '');
-      const methods = m.supportedGenerationMethods ?? [];
-      if (/gemini.*image/i.test(id) && methods.includes('generateContent')) {
-        if (!generateModels.includes(id)) generateModels.push(id);
-      } else if (/^imagen/i.test(id) && methods.includes('predict')) {
-        if (!imagenModels.includes(id)) imagenModels.push(id);
-      }
-    }
-    if (!data.nextPageToken) break;
-    pageToken = data.nextPageToken;
-  }
-
-  // Sort newest stable/flash image models first
-  const rank = (name: string) => {
-    let score = 0;
-    if (name.includes('3.1')) score += 40;
-    else if (name.includes('3.0') || name.includes('gemini-3-')) score += 30;
-    else if (name.includes('2.5')) score += 20;
-    else if (name.includes('4.0')) score += 35;
-    if (name.includes('flash')) score += 8;
-    if (name.includes('fast')) score += 5;
-    if (!name.includes('preview') && !name.includes('exp')) score += 4;
-    return -score;
-  };
-  generateModels.sort((a, b) => rank(a) - rank(b));
-  imagenModels.sort((a, b) => rank(a) - rank(b));
-
-  return { generateModels, imagenModels, allCount };
-}
-
-async function generateAIImageInBrowser(
-  prompt: string,
-  settings: AppSettings,
-  providerOverride?: AIProvider,
-  seed?: number
-): Promise<{ imageUrl: string; providerUsed: AIProvider }> {
-  const provider = providerOverride ?? settings.aiProvider;
-  const effectiveSeed = seed ?? Math.floor(Math.random() * 999999);
-
-  if (provider === 'none') {
-    throw new Error(
-      'Chưa chọn nhà cung cấp vẽ AI nâng cao. Hãy mở Cài đặt AI để chọn Pollinations (miễn phí) hoặc nhập API Key.'
-    );
-  }
-
-  if (provider === 'pollinations') {
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=1024&seed=${effectiveSeed}&nologo=true`;
-    try {
-      const res = await fetch(url);
-      if (res.status === 402 || res.status === 429) {
-        throw new Error(
-          'Pollinations miễn phí giới hạn 1 ảnh mỗi 45 giây. Vui lòng chờ khoảng 30–45 giây rồi bấm vẽ lại.'
-        );
-      }
-      if (!res.ok) {
-        throw new Error(`Pollinations đang bận (${res.status}). Hãy thử lại sau vài giây.`);
-      }
-      const blob = await res.blob();
-      if (!blob.type.startsWith('image/')) {
-        throw new Error('Pollinations không trả về ảnh hợp lệ. Hãy thử lại sau.');
-      }
-      return { imageUrl: await blobToDataUrl(blob), providerUsed: provider };
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('Pollinations')) throw err;
-      // Fallback for strict CORS environments: pass direct Pollinations image URL to <img>
-      return { imageUrl: url, providerUsed: provider };
-    }
-  }
-
-  if (provider === 'gemini') {
-    const apiKey = settings.geminiApiKey?.trim();
-    if (!apiKey) throw new Error('Chưa nhập Gemini API Key trong Cài đặt.');
-
-    const base = 'https://generativelanguage.googleapis.com/v1beta';
-    const discovered = await discoverGeminiImageModels(apiKey);
-
-    const customModel = settings.geminiModel?.trim();
-    const generateCandidates: string[] = [];
-    const imagenCandidates: string[] = [];
-
-    if (customModel) {
-      if (/^imagen/i.test(customModel)) imagenCandidates.push(customModel);
-      else generateCandidates.push(customModel);
-    }
-
-    for (const m of discovered.generateModels) {
-      if (!generateCandidates.includes(m)) generateCandidates.push(m);
-    }
-    for (const m of discovered.imagenModels) {
-      if (!imagenCandidates.includes(m)) imagenCandidates.push(m);
-    }
-
-    if (generateCandidates.length === 0 && imagenCandidates.length === 0) {
-      throw new Error(
-        `Khóa Gemini API của bạn hợp lệ (tìm thấy ${discovered.allCount} model văn bản), nhưng Google chưa mở bất kỳ model vẽ ảnh nào (Gemini Image / Imagen) cho khóa này. Bạn có thể bật Billing trên Google AI Studio hoặc chuyển sang Pollinations AI (Miễn phí) trong Cài đặt AI.`
-      );
-    }
-
-    const attempts: Array<{ model: string; status: number; message: string }> = [];
-
-    for (const model of generateCandidates) {
-      const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const modalityVariants: string[][] = [['TEXT', 'IMAGE'], ['IMAGE']];
-
-      for (const modalities of modalityVariants) {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: `Create a character portrait illustration: ${prompt}` }] }],
-            generationConfig: { responseModalities: modalities },
-          }),
-        });
-
-        if (res.ok) {
-          const data = (await res.json()) as {
-            candidates?: Array<{
-              content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
-            }>;
-          };
-          const parts = data.candidates?.[0]?.content?.parts ?? [];
-          for (const part of parts) {
-            if (part.inlineData?.data) {
-              const mime = part.inlineData.mimeType || 'image/png';
-              return {
-                imageUrl: `data:${mime};base64,${part.inlineData.data}`,
-                providerUsed: provider,
-              };
-            }
-          }
-          attempts.push({
-            model,
-            status: 200,
-            message: 'Model không trả về ảnh (có thể bị bộ lọc nội dung từ chối).',
-          });
-          break;
-        }
-
-        let errMsg = '';
-        try {
-          const errJson = (await res.json()) as { error?: { message?: string } };
-          errMsg = errJson.error?.message || '';
-        } catch {
-          errMsg = '';
-        }
-        // Only retry alternate modalities if HTTP 400 mentions modalities
-        if (res.status === 400 && /modalit/i.test(errMsg) && modalities.length === 2) {
-          continue;
-        }
-        attempts.push({ model, status: res.status, message: errMsg });
-        break;
-      }
-    }
-
-    for (const model of imagenCandidates) {
-      const url = `${base}/models/${encodeURIComponent(model)}:predict?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          instances: [{ prompt }],
-          parameters: { sampleCount: 1, aspectRatio: '3:4' },
-        }),
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as {
-          predictions?: Array<{ bytesBase64Encoded?: string; mimeType?: string }>;
-        };
-        const pred = data.predictions?.[0];
-        if (pred?.bytesBase64Encoded) {
-          const mime = pred.mimeType || 'image/png';
-          return {
-            imageUrl: `data:${mime};base64,${pred.bytesBase64Encoded}`,
-            providerUsed: provider,
-          };
-        }
-      } else {
-        let errMsg = '';
-        try {
-          const errJson = (await res.json()) as { error?: { message?: string } };
-          errMsg = errJson.error?.message || '';
-        } catch {
-          errMsg = '';
-        }
-        attempts.push({ model, status: res.status, message: errMsg });
-      }
-    }
-
-    // Never let a 404 hide a real quota (429), billing/permission (400/403) error!
-    const primary =
-      attempts.find((a) => a.status === 429) ||
-      attempts.find((a) => a.status === 403 || a.status === 400) ||
-      attempts[0];
-
-    if (primary?.status === 429) {
-      throw new Error(
-        `Gemini (${primary.model}) báo hết hạn mức miễn phí (429): Google AI Studio hiện đặt hạn mức vẽ ảnh gói miễn phí bằng 0 hoặc đã hết lượt hôm nay. Hãy bật thanh toán (Billing) trên Google AI Studio hoặc chuyển sang Pollinations AI (Miễn phí) trong Cài đặt AI. Chi tiết: ${primary.message.slice(0, 140)}`
-      );
-    }
-    throw new Error(
-      `Gemini không vẽ được ảnh với model [${primary?.model || 'N/A'}] (${primary?.status || 'lỗi'}): ${primary?.message?.slice(0, 200) || 'Không rõ nguyên nhân'}`
-    );
-  }
-
-  if (provider === 'openai') {
-    if (!settings.openaiApiKey) throw new Error('Chưa nhập OpenAI API Key trong Cài đặt.');
-    const res = await fetch('https://api.openai.com/v1/images/generations', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.openaiApiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'dall-e-3',
-        prompt,
-        n: 1,
-        size: '1024x1024',
-        response_format: 'b64_json',
-      }),
-    });
-    if (!res.ok) throw new Error(`OpenAI API lỗi (${res.status}).`);
-    const data = (await res.json()) as { data?: Array<{ b64_json?: string }> };
-    const b64 = data.data?.[0]?.b64_json;
-    if (!b64) throw new Error('OpenAI không trả về dữ liệu hình ảnh.');
-    return { imageUrl: `data:image/png;base64,${b64}`, providerUsed: provider };
-  }
-
-  if (provider === 'huggingface') {
-    if (!settings.huggingfaceToken) throw new Error('Chưa nhập HuggingFace Token trong Cài đặt.');
-    const res = await fetch(
-      'https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${settings.huggingfaceToken}`,
-        },
-        body: JSON.stringify({ inputs: prompt }),
-      }
-    );
-    if (!res.ok) throw new Error(`HuggingFace API lỗi (${res.status}).`);
-    const blob = await res.blob();
-    return { imageUrl: await blobToDataUrl(blob), providerUsed: provider };
-  }
-
-  throw new Error(
-    'Chế độ Stable Diffusion cục bộ cần chạy bản máy chủ local (npm run dev). Trên web tĩnh hãy chọn Pollinations, Gemini, OpenAI hoặc HuggingFace.'
-  );
 }
 
 export const api = {
@@ -631,7 +328,7 @@ export const api = {
     await idbSet(SESSIONS_KEY, sessions);
     setStoredToken(token);
 
-    // Ensure brand-new user starts with a completely empty bookshelf & character vault
+    // Every new user starts with a completely empty bookshelf
     await idbSet(`workspace_${newAccount.id}`, createEmptyDb());
 
     return {
@@ -697,7 +394,7 @@ export const api = {
       try {
         await serverRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
       } catch {
-        // ignore network error on logout
+        // ignore
       }
     } else if (token) {
       const sessions = (await idbGet<Record<string, string>>(SESSIONS_KEY)) ?? {};
@@ -812,7 +509,6 @@ export const api = {
     }
     const db = await readBrowserDb();
     db.works = db.works.filter((w) => w.id !== id);
-    db.characters = db.characters.map((c) => (c.workId === id ? { ...c, workId: null } : c));
     await writeBrowserDb(db);
     return { ok: true };
   },
@@ -935,73 +631,7 @@ export const api = {
     return { ok: true };
   },
 
-  createCharacter: async (
-    payload: Omit<CharacterProfile, 'id' | 'createdAt' | 'updatedAt'>
-  ): Promise<CharacterProfile> => {
-    const mode = await detectBackendMode();
-    if (mode === 'server') {
-      return serverRequest<CharacterProfile>('/api/characters', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-    }
-    const db = await readBrowserDb();
-    const now = new Date().toISOString();
-    const name = (payload.name || '').trim();
-    if (!name) throw new Error('Vui lòng nhập tên nhân vật.');
-    const created: CharacterProfile = {
-      ...payload,
-      id: genId('char'),
-      name,
-      createdAt: now,
-      updatedAt: now,
-    };
-    db.characters.unshift(created);
-    await writeBrowserDb(db);
-    return created;
-  },
-
-  updateCharacter: async (
-    id: string,
-    payload: Partial<CharacterProfile>
-  ): Promise<CharacterProfile> => {
-    const mode = await detectBackendMode();
-    if (mode === 'server') {
-      return serverRequest<CharacterProfile>(`/api/characters/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      });
-    }
-    const db = await readBrowserDb();
-    const idx = db.characters.findIndex((c) => c.id === id);
-    if (idx === -1) throw new Error('Không tìm thấy nhân vật.');
-    const existing = db.characters[idx];
-    const updated: CharacterProfile = {
-      ...existing,
-      ...payload,
-      id: existing.id,
-      createdAt: existing.createdAt,
-      updatedAt: new Date().toISOString(),
-    };
-    db.characters[idx] = updated;
-    await writeBrowserDb(db);
-    return updated;
-  },
-
-  deleteCharacter: async (id: string): Promise<{ ok: boolean }> => {
-    const mode = await detectBackendMode();
-    if (mode === 'server') {
-      return serverRequest<{ ok: boolean }>(`/api/characters/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      });
-    }
-    const db = await readBrowserDb();
-    db.characters = db.characters.filter((c) => c.id !== id);
-    await writeBrowserDb(db);
-    return { ok: true };
-  },
-
-  uploadImage: async (dataUrl: string, prefix = 'img'): Promise<{ imageUrl: string }> => {
+  uploadImage: async (dataUrl: string, prefix = 'cover'): Promise<{ imageUrl: string }> => {
     const mode = await detectBackendMode();
     if (mode === 'server') {
       return serverRequest<{ imageUrl: string }>('/api/upload-image', {
@@ -1010,25 +640,6 @@ export const api = {
       });
     }
     return { imageUrl: dataUrl };
-  },
-
-  generateAIImage: async (payload: {
-    prompt: string;
-    provider?: AIProvider;
-    seed?: number;
-  }): Promise<{ imageUrl: string; providerUsed: AIProvider }> => {
-    const mode = await detectBackendMode();
-    if (mode === 'server') {
-      return serverRequest<{ imageUrl: string; providerUsed: AIProvider }>(
-        '/api/characters/generate-ai-image',
-        {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        }
-      );
-    }
-    const db = await readBrowserDb();
-    return generateAIImageInBrowser(payload.prompt, db.settings, payload.provider, payload.seed);
   },
 
   updateSettings: async (payload: Partial<AppSettings>): Promise<AppSettings> => {
@@ -1058,7 +669,7 @@ export const api = {
     URL.revokeObjectURL(url);
   },
 
-  restoreBackup: async (data: StudioDatabase): Promise<StudioDatabase> => {
+  restoreBackup: async (data: Partial<StudioDatabase>): Promise<StudioDatabase> => {
     const mode = await detectBackendMode();
     if (mode === 'server') {
       return serverRequest<StudioDatabase>('/api/restore', {
@@ -1066,13 +677,12 @@ export const api = {
         body: JSON.stringify(data),
       });
     }
-    if (!Array.isArray(data.works) || !Array.isArray(data.characters)) {
+    if (!Array.isArray(data.works)) {
       throw new Error('Tệp sao lưu không đúng định dạng.');
     }
     const current = await readBrowserDb();
     const nextDb: StudioDatabase = {
       works: data.works,
-      characters: data.characters,
       settings: { ...current.settings, ...(data.settings ?? {}) },
     };
     await writeBrowserDb(nextDb);

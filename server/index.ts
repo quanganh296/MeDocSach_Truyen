@@ -17,14 +17,7 @@ import {
   registerUser,
   updateUserProfile,
 } from './auth.js';
-import { generateCharacterAIImage } from './aiImage.js';
-import type {
-  AppSettings,
-  Chapter,
-  CharacterProfile,
-  StudioDatabase,
-  Work,
-} from '../shared/types.js';
+import type { AppSettings, Chapter, StudioDatabase, Work } from '../shared/types.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -71,7 +64,6 @@ app.post('/api/auth/register', (req, res) => {
       displayName: displayName || '',
       password: password || '',
     });
-    // Ensure fresh empty workspace exists for this new author
     readDatabase(result.user.id);
     res.status(201).json(result);
   } catch (err) {
@@ -114,7 +106,7 @@ app.put('/api/auth/profile', (req, res) => {
   }
 });
 
-// --- STUDIO DATA ROUTES (Scoped per authenticated user or guest) ---
+// --- STUDIO DATA ROUTES ---
 app.get('/api/state', (req, res) => {
   const ownerKey = resolveOwnerKey(req);
   const db = readDatabase(ownerKey);
@@ -160,7 +152,12 @@ app.post('/api/works', (req, res) => {
     coverTheme: body.coverTheme || 'amber-ink',
     coverImage: body.coverImage,
     notes: body.notes || '',
-    wordGoal: Number(body.wordGoal) > 0 ? Number(body.wordGoal) : body.type === 'short_story' ? 3000 : 50000,
+    wordGoal:
+      Number(body.wordGoal) > 0
+        ? Number(body.wordGoal)
+        : body.type === 'short_story'
+          ? 3000
+          : 50000,
     chapters: initialChapters,
     createdAt: now,
     updatedAt: now,
@@ -209,9 +206,6 @@ app.delete('/api/works/:id', (req, res) => {
     return;
   }
   db.works = db.works.filter((w) => w.id !== req.params.id);
-  db.characters = db.characters.map((c) =>
-    c.workId === req.params.id ? { ...c, workId: null } : c
-  );
   writeDatabase(db, ownerKey);
   res.json({ ok: true });
 });
@@ -323,67 +317,6 @@ app.delete('/api/works/:workId/chapters/:chapterId', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/characters', (req, res) => {
-  const ownerKey = resolveOwnerKey(req);
-  const db = readDatabase(ownerKey);
-  const body = req.body as Omit<CharacterProfile, 'id' | 'createdAt' | 'updatedAt'>;
-  const now = new Date().toISOString();
-  const name = (body.name || '').trim();
-  if (!name) {
-    res.status(400).json({ error: 'Vui lòng nhập tên nhân vật.' });
-    return;
-  }
-  const newChar: CharacterProfile = {
-    id: generateId('char'),
-    workId: body.workId ?? null,
-    name,
-    role: body.role || '',
-    ageText: body.ageText || '',
-    description: body.description || '',
-    traits: body.traits,
-    personality: Array.isArray(body.personality) ? body.personality : [],
-    backstory: body.backstory || '',
-    portraitMode: body.portraitMode || 'studio',
-    aiImageUrl: body.aiImageUrl,
-    aiPrompt: body.aiPrompt,
-    createdAt: now,
-    updatedAt: now,
-  };
-  db.characters.unshift(newChar);
-  writeDatabase(db, ownerKey);
-  res.status(201).json(newChar);
-});
-
-app.put('/api/characters/:id', (req, res) => {
-  const ownerKey = resolveOwnerKey(req);
-  const db = readDatabase(ownerKey);
-  const idx = db.characters.findIndex((c) => c.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Không tìm thấy nhân vật.' });
-    return;
-  }
-  const existing = db.characters[idx];
-  const body = req.body as Partial<CharacterProfile>;
-  const updated: CharacterProfile = {
-    ...existing,
-    ...body,
-    id: existing.id,
-    createdAt: existing.createdAt,
-    updatedAt: new Date().toISOString(),
-  };
-  db.characters[idx] = updated;
-  writeDatabase(db, ownerKey);
-  res.json(updated);
-});
-
-app.delete('/api/characters/:id', (req, res) => {
-  const ownerKey = resolveOwnerKey(req);
-  const db = readDatabase(ownerKey);
-  db.characters = db.characters.filter((c) => c.id !== req.params.id);
-  writeDatabase(db, ownerKey);
-  res.json({ ok: true });
-});
-
 app.post('/api/upload-image', (req, res) => {
   try {
     const { dataUrl, prefix } = req.body as { dataUrl?: string; prefix?: string };
@@ -391,35 +324,10 @@ app.post('/api/upload-image', (req, res) => {
       res.status(400).json({ error: 'Thiếu dữ liệu ảnh.' });
       return;
     }
-    const imageUrl = saveBase64Image(dataUrl, prefix || 'img');
+    const imageUrl = saveBase64Image(dataUrl, prefix || 'cover');
     res.json({ imageUrl });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Lỗi lưu hình ảnh.' });
-  }
-});
-
-app.post('/api/characters/generate-ai-image', async (req, res) => {
-  try {
-    const ownerKey = resolveOwnerKey(req);
-    const db = readDatabase(ownerKey);
-    const { prompt, provider, seed } = req.body as {
-      prompt?: string;
-      provider?: AppSettings['aiProvider'];
-      seed?: number;
-    };
-    if (!prompt || !prompt.trim()) {
-      res.status(400).json({ error: 'Thiếu nội dung mô tả nhân vật.' });
-      return;
-    }
-    const result = await generateCharacterAIImage(
-      { prompt: prompt.trim(), provider, seed },
-      db.settings
-    );
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({
-      error: err instanceof Error ? err.message : 'Không thể tạo ảnh AI vào lúc này.',
-    });
   }
 });
 
@@ -445,14 +353,13 @@ app.get('/api/backup', (req, res) => {
 app.post('/api/restore', (req, res) => {
   const ownerKey = resolveOwnerKey(req);
   const incoming = req.body as Partial<StudioDatabase>;
-  if (!Array.isArray(incoming.works) || !Array.isArray(incoming.characters)) {
+  if (!Array.isArray(incoming.works)) {
     res.status(400).json({ error: 'Tệp sao lưu không đúng định dạng.' });
     return;
   }
   const current = readDatabase(ownerKey);
   const nextDb: StudioDatabase = {
     works: incoming.works,
-    characters: incoming.characters,
     settings: { ...current.settings, ...(incoming.settings ?? {}) },
   };
   writeDatabase(nextDb, ownerKey);

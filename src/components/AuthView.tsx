@@ -91,7 +91,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           <div>
             <h1 className="font-display text-2xl font-semibold tracking-tight">Mực &amp; Trang</h1>
             <p className="text-xs text-amber-100/75 mt-0.5">
-              Không gian sáng tác truyện &amp; thiết kế nhân vật riêng tư
+              Không gian sáng tác truyện &amp; tiểu thuyết riêng tư
             </p>
           </div>
         </div>
@@ -243,7 +243,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
               Tiếp tục không cần tài khoản (Chế độ khách)
             </button>
             <p className="text-[11px] text-stone-400 leading-relaxed">
-              Mỗi tài khoản có tủ sách &amp; kho nhân vật tách biệt, luôn bắt đầu trống sạch.
+              Mỗi tài khoản có tủ sách riêng biệt, luôn bắt đầu trống sạch.
             </p>
           </div>
         )}

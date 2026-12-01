@@ -1,25 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import {
-  BookOpen,
-  Edit3,
-  Feather,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-  Users,
-} from 'lucide-react';
-import type { CharacterProfile, Work } from '../../shared/types';
+import { BookOpen, Edit3, Feather, Plus, Search, Trash2 } from 'lucide-react';
+import type { Work } from '../../shared/types';
 import { COVER_THEMES } from './CreateWorkModal';
 
 interface LibraryViewProps {
   works: Work[];
-  characters: CharacterProfile[];
   onOpenWork: (workId: string) => void;
   onCreateWork: () => void;
   onEditWork: (work: Work) => void;
   onDeleteWork: (work: Work) => void;
-  onOpenCharacterStudio: () => void;
 }
 
 const STATUS_BADGE: Record<Work['status'], { label: string; cls: string }> = {
@@ -30,12 +19,10 @@ const STATUS_BADGE: Record<Work['status'], { label: string; cls: string }> = {
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
   works,
-  characters,
   onOpenWork,
   onCreateWork,
   onEditWork,
   onDeleteWork,
-  onOpenCharacterStudio,
 }) => {
   const [query, setQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'novel' | 'short_story'>('all');
@@ -77,25 +64,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </h1>
         <p className="mt-3 text-stone-500 max-w-lg mx-auto leading-relaxed">
           Chưa có truyện ngắn hay tiểu thuyết nào được lưu tại đây. Hãy bắt đầu trang viết đầu tiên
-          của riêng bạn hoặc ghé xưởng tạo hình nhân vật từ đoạn miêu tả.
+          của riêng bạn.
         </p>
 
-        <div className="mt-9 flex flex-col sm:flex-row items-center justify-center gap-3.5">
+        <div className="mt-9 flex items-center justify-center">
           <button
             type="button"
             onClick={onCreateWork}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-stone-900 text-amber-50 font-medium text-sm hover:bg-stone-800 transition shadow-sm"
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-stone-900 text-amber-50 font-medium text-sm hover:bg-stone-800 transition shadow-sm"
           >
             <Plus className="w-4 h-4" />
             Tạo tác phẩm đầu tiên
-          </button>
-          <button
-            type="button"
-            onClick={onOpenCharacterStudio}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-white border border-stone-300 text-stone-800 font-medium text-sm hover:bg-stone-50 transition"
-          >
-            <Sparkles className="w-4 h-4 text-amber-700" />
-            Tạo nhân vật từ mô tả
           </button>
         </div>
       </div>
@@ -108,9 +87,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-stone-200/80">
         <div>
           <h1 className="font-display text-3xl font-semibold text-stone-900">Tủ sách sáng tác</h1>
-          <p className="text-sm text-stone-500 mt-1">
-            {works.length} tác phẩm · {characters.length} nhân vật đã lưu
-          </p>
+          <p className="text-sm text-stone-500 mt-1">{works.length} tác phẩm đã lưu</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -169,7 +146,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {filteredWorks.map((work) => {
             const theme = COVER_THEMES.find((t) => t.id === work.coverTheme) ?? COVER_THEMES[0];
             const totalWords = work.chapters.reduce((sum, c) => sum + (c.wordCount || 0), 0);
-            const linkedChars = characters.filter((c) => c.workId === work.id).length;
             const pct =
               work.wordGoal > 0 ? Math.min(100, Math.round((totalWords / work.wordGoal) * 100)) : 0;
             const badge = STATUS_BADGE[work.status];
@@ -201,7 +177,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     />
                   )}
 
-                  {/* Book Spine Hint */}
                   <div className="absolute inset-y-0 left-0 w-3 bg-black/20" />
 
                   <div className="relative h-full p-5 flex flex-col justify-between">
@@ -259,13 +234,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   {/* Progress & Stats */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between text-xs text-stone-500">
-                      <span>
-                        {work.chapters.length} chương · {totalWords.toLocaleString('vi-VN')} từ
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5" />
-                        {linkedChars} nhân vật
-                      </span>
+                      <span>{work.chapters.length} chương</span>
+                      <span>{totalWords.toLocaleString('vi-VN')} từ</span>
                     </div>
 
                     {work.wordGoal > 0 && (
@@ -312,4 +282,3 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     </div>
   );
 };
-
