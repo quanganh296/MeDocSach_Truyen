@@ -13,58 +13,133 @@ export interface GenerateAIImageResult {
 }
 
 async function generateWithGemini(prompt: string, apiKey: string): Promise<Buffer> {
-  // Try Imagen 3 / Gemini image generation API
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      instances: [{ prompt }],
-      parameters: {
-        sampleCount: 1,
-        aspectRatio: '3:4',
-      },
-    }),
-  });
+  const base = 'https://generativelanguage.googleapis.com/v1beta';
+  const key = apiKey.trim();
 
-  if (res.ok) {
-    const data = (await res.json()) as {
-      predictions?: Array<{ bytesBase64Encoded?: string }>;
+  const discoveredGenerateModels: string[] = [];
+  const discoveredImagenModels: string[] = [];
+
+  const listRes = await fetch(`${base}/models?key=${encodeURIComponent(key)}`);
+  if (listRes.ok) {
+    const listData = (await listRes.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
     };
-    const b64 = data.predictions?.[0]?.bytesBase64Encoded;
-    if (b64) {
-      return Buffer.from(b64, 'base64');
+    for (const m of listData.models ?? []) {
+      const id = (m.name || '').replace(/^models\//, '');
+      const methods = m.supportedGenerationMethods ?? [];
+      if (/gemini.*image/i.test(id) && methods.includes('generateContent')) {
+        discoveredGenerateModels.push(id);
+      } else if (/^imagen/i.test(id) && methods.includes('predict')) {
+        discoveredImagenModels.push(id);
+      }
+    }
+  } else if (listRes.status === 400 || listRes.status === 401 || listRes.status === 403) {
+    const errText = await listRes.text();
+    throw new Error(`Khóa Gemini API không hợp lệ (${listRes.status}): ${errText.slice(0, 180)}`);
+  }
+
+  const preferredOrder = [
+    'gemini-3.1-flash-image',
+    'gemini-3.1-flash-image-preview',
+    'gemini-2.5-flash-image',
+    'gemini-2.5-flash-image-preview',
+    'gemini-3-pro-image-preview',
+  ];
+  const generateCandidates = Array.from(
+    new Set([
+      ...preferredOrder.filter((m) => discoveredGenerateModels.includes(m)),
+      ...discoveredGenerateModels.filter((m) => !preferredOrder.includes(m)),
+      ...preferredOrder,
+    ])
+  );
+
+  const preferredImagen = [
+    'imagen-4.0-fast-generate-001',
+    'imagen-4.0-generate-001',
+    'imagen-3.0-generate-002',
+  ];
+  const imagenCandidates = Array.from(
+    new Set([
+      ...preferredImagen.filter((m) => discoveredImagenModels.includes(m)),
+      ...discoveredImagenModels.filter((m) => !preferredImagen.includes(m)),
+    ])
+  );
+
+  let lastStatus = 0;
+  let lastMsg = '';
+
+  for (const model of generateCandidates) {
+    const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `Create a character portrait illustration: ${prompt}` }] }],
+        generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+      }),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+        }>;
+      };
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      for (const part of parts) {
+        if (part.inlineData?.data) {
+          return Buffer.from(part.inlineData.data, 'base64');
+        }
+      }
+      continue;
+    }
+
+    lastStatus = res.status;
+    try {
+      const j = (await res.json()) as { error?: { message?: string } };
+      lastMsg = j.error?.message || '';
+    } catch {
+      lastMsg = '';
+    }
+    if (res.status === 401 || res.status === 403) break;
+  }
+
+  for (const model of imagenCandidates) {
+    const url = `${base}/models/${encodeURIComponent(model)}:predict?key=${encodeURIComponent(key)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instances: [{ prompt }],
+        parameters: { sampleCount: 1, aspectRatio: '3:4' },
+      }),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        predictions?: Array<{ bytesBase64Encoded?: string }>;
+      };
+      const b64 = data.predictions?.[0]?.bytesBase64Encoded;
+      if (b64) return Buffer.from(b64, 'base64');
+    } else {
+      lastStatus = res.status;
+      try {
+        const j = (await res.json()) as { error?: { message?: string } };
+        lastMsg = j.error?.message || lastMsg;
+      } catch {
+        // ignore
+      }
     }
   }
 
-  // Fallback to Gemini 2.0 Flash Image Generation if Imagen endpoint isn't enabled on the key
-  const flashUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp-image-generation:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const flashRes = await fetch(flashUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: `Generate a character portrait illustration: ${prompt}` }] }],
-      generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
-    }),
-  });
-
-  if (!flashRes.ok) {
-    const errText = await flashRes.text();
-    throw new Error(`Gemini API lỗi (${flashRes.status}): ${errText.slice(0, 220)}`);
+  if (lastStatus === 429) {
+    throw new Error(
+      `Gemini hết hạn mức vẽ ảnh miễn phí (429). Google AI Studio hiện giới hạn tạo ảnh ở gói miễn phí hoặc cần bật thanh toán${lastMsg ? ` — ${lastMsg.slice(0, 140)}` : ''}.`
+    );
   }
-
-  const flashData = (await flashRes.json()) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
-    }>;
-  };
-  const parts = flashData.candidates?.[0]?.content?.parts ?? [];
-  for (const part of parts) {
-    if (part.inlineData?.data) {
-      return Buffer.from(part.inlineData.data, 'base64');
-    }
-  }
-  throw new Error('Gemini không trả về dữ liệu hình ảnh.');
+  throw new Error(
+    `Gemini API lỗi (${lastStatus || 'unknown'})${lastMsg ? `: ${lastMsg.slice(0, 180)}` : '. Không tìm thấy model tạo ảnh khả dụng cho khóa API này.'}`
+  );
 }
 
 async function generateWithOpenAI(prompt: string, apiKey: string): Promise<Buffer> {
