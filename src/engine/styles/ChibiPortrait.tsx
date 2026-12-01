@@ -9,7 +9,8 @@ interface Props {
 }
 
 export const ChibiPortrait: React.FC<Props> = ({ traits, className = '', svgRef }) => {
-  const uid = useId().replace(/:/g, '');
+  const reactUid = useId().replace(/:/g, '');
+  const uid = `${reactUid}_chibi_${traits.seed}`;
   const bg = ATMOSPHERE_PALETTES[traits.atmosphere];
   const ink = '#31212c';
   const skin = traits.skinTone;
@@ -226,17 +227,25 @@ export const ChibiPortrait: React.FC<Props> = ({ traits, className = '', svgRef 
           </g>
         )}
 
-        {/* Front Chibi Bangs */}
+        {/* Pointed Kawaii Japanese Chibi Bangs & Side Locks */}
         {traits.hairStyle !== 'bald' && (
           <g>
+            {/* Cheek-framing chibi locks */}
+            <path d="M 152 288 C 138 358, 146 436, 178 486 C 174 426, 178 362, 184 304 Z" fill={hair} stroke={ink} strokeWidth="5" strokeLinejoin="round" />
+            <path d="M 448 288 C 462 358, 454 436, 422 486 C 426 426, 422 362, 416 304 Z" fill={hair} stroke={ink} strokeWidth="5" strokeLinejoin="round" />
+            {/* Pointed layered chibi bangs */}
             <path
-              d="M 146 324 C 144 198, 212 154, 300 154 C 388 154, 456 198, 454 324 C 440 282, 412 264, 392 314 C 378 264, 344 252, 326 306 C 306 254, 282 254, 266 312 C 244 258, 212 266, 198 314 C 178 268, 160 284, 146 324 Z"
+              d="M 146 318 C 142 194, 210 150, 300 150 C 390 150, 458 194, 454 318 L 434 344 L 414 274 L 392 318 L 368 258 L 342 316 L 312 252 L 292 314 L 266 254 L 238 318 L 210 264 L 188 318 L 166 276 Z"
               fill={hair}
               stroke={ink}
               strokeWidth="5.5"
               strokeLinejoin="round"
             />
-            <path d="M 218 228 Q 300 202 382 228" fill="none" stroke={hairLt} strokeWidth="10" strokeLinecap="round" opacity="0.65" />
+            {/* Cute ahoge top tuft */}
+            <path d="M 294 152 Q 312 114 346 132 Q 320 132 308 154 Z" fill={hair} stroke={ink} strokeWidth="4.5" strokeLinejoin="round" />
+            {/* Glossy chibi hair sheen */}
+            <path d="M 206 230 Q 252 204 286 218" fill="none" stroke={hairLt} strokeWidth="10" strokeLinecap="round" opacity="0.72" />
+            <path d="M 320 218 Q 354 204 394 230" fill="none" stroke={hairLt} strokeWidth="10" strokeLinecap="round" opacity="0.72" />
           </g>
         )}
 
@@ -278,3 +287,4 @@ export const ChibiPortrait: React.FC<Props> = ({ traits, className = '', svgRef 
     </svg>
   );
 };
+

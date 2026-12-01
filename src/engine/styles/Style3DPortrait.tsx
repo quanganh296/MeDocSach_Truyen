@@ -14,7 +14,8 @@ interface Props {
  * subsurface scattering glow, ambient occlusion drop shadows, glossy 3D eyes, and crisp rim lighting.
  */
 export const Style3DPortrait: React.FC<Props> = ({ traits, className = '', svgRef }) => {
-  const uid = useId().replace(/:/g, '');
+  const reactUid = useId().replace(/:/g, '');
+  const uid = `${reactUid}_3d_${traits.seed}`;
   const id = (n: string) => `${uid}_${n}`;
   const bg = ATMOSPHERE_PALETTES[traits.atmosphere];
 
@@ -58,11 +59,11 @@ export const Style3DPortrait: React.FC<Props> = ({ traits, className = '', svgRe
     return (
       <g key={side}>
         {/* Deep sculpted eye socket AO */}
-        <ellipse cx={cx} cy={cy + 3} rx="38" ry="26" fill={skinShade} opacity="0.34" filter={`url(#${id('softBlur')})`} />
-        {/* 3D Spherical Eyeball */}
-        <ellipse cx={cx} cy={cy} rx="31" ry="25" fill={`url(#${id('sclera3d')})`} />
+        <ellipse cx={cx} cy={cy + 3} rx="36" ry="22" fill={skinShade} opacity="0.34" filter={`url(#${id('softBlur')})`} />
+        {/* 3D Spherical Eyeball (softer relaxed almond aperture) */}
+        <ellipse cx={cx} cy={cy} rx="29" ry="19" fill={`url(#${id('sclera3d')})`} />
         {/* Glossy Cornea & Iris */}
-        <circle cx={cx} cy={cy + 1} r="17.5" fill={`url(#${id(`iris3d_${side}`)})`} />
+        <circle cx={cx} cy={cy + 1} r="15.5" fill={`url(#${id(`iris3d_${side}`)})`} />
         <defs>
           <radialGradient id={id(`iris3d_${side}`)} cx="42%" cy="38%" r="60%">
             <stop offset="0%" stopColor={irisDk} />
@@ -344,15 +345,22 @@ export const Style3DPortrait: React.FC<Props> = ({ traits, className = '', svgRe
         />
       )}
 
-      {/* Sculpted Volumetric 3D Front Hair */}
+      {/* Sculpted Volumetric Multi-Lock 3D Front Hair (Pixar / Stylized 3D strands — no plastic veil!) */}
       {traits.hairStyle !== 'bald' && (
         <g filter={`url(#${id('aoShadow')})`}>
+          {/* Sculpted cheek-framing volumetric 3D locks */}
+          <path d="M 206 236 C 182 316, 184 428, 218 518 C 214 438, 218 358, 224 276 Z" fill={`url(#${id('hair3d')})`} />
+          <path d="M 394 236 C 418 316, 416 428, 382 518 C 386 438, 382 358, 376 276 Z" fill={`url(#${id('hair3d')})`} />
+          {/* Layered sculpted 3D bangs clumps */}
           <path
-            d="M 192 280 C 188 176, 238 138, 300 138 C 362 138, 412 176, 408 280 C 394 246, 376 232, 356 266 C 334 224, 294 226, 266 274 C 244 236, 214 252, 192 280 Z"
+            d="M 188 286 C 184 176, 234 132, 300 132 C 366 132, 416 176, 412 286 L 398 316 L 382 262 L 366 298 L 348 242 C 326 278, 302 296, 266 298 L 284 264 L 246 294 L 260 248 L 224 286 L 204 316 Z"
             fill={`url(#${id('hair3d')})`}
           />
-          {/* Glossy 3D hair specular sheen */}
-          <path d="M 226 196 Q 272 170 338 188" fill="none" stroke="#ffffff" strokeWidth="9" strokeLinecap="round" opacity="0.34" filter={`url(#${id('softBlur')})`} />
+          {/* Individual raised central sculpted hair strands */}
+          <path d="M 304 146 Q 272 198 266 278 Q 290 244 304 186 Z" fill={hairSpec} opacity="0.28" />
+          <path d="M 304 146 Q 344 196 364 268 Q 342 232 314 182 Z" fill={hairShade} opacity="0.24" />
+          {/* Glossy 3D crown highlight */}
+          <path d="M 226 196 Q 272 168 344 186" fill="none" stroke="#ffffff" strokeWidth="8" strokeLinecap="round" opacity="0.32" filter={`url(#${id('softBlur')})`} />
         </g>
       )}
 
@@ -391,3 +399,4 @@ export const Style3DPortrait: React.FC<Props> = ({ traits, className = '', svgRe
     </svg>
   );
 };
+

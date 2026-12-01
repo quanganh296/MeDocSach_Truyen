@@ -303,3 +303,4 @@ export const PixelArtPortrait: React.FC<Props> = ({ traits, className = '', svgR
     </svg>
   );
 };
+

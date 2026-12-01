@@ -912,15 +912,24 @@ export function parseCharacterDescription(
 
 export function buildAIArtPrompt(traits: CharacterVisualTraits, rawDescription = ''): string {
   const styleDesc: Record<ArtStyle, string> = {
-    anime: 'high quality Japanese anime light novel character illustration, crisp lineart, cel shading, luminous eyes',
-    manga: 'authentic Japanese black and white ink manga illustration, G-pen linework, halftone screentones, dramatic monochrome contrast, speedlines',
-    animation_2d: 'vibrant modern 2D animation character design sheet, bold clean cartoon outlines, expressive cel-shaded animation style',
-    style_3d: 'stylized 3D CGI character render, Pixar and Disney animated film quality, soft subsurface scattering, volumetric rim lighting, Octane Blender 3D',
-    stickman: 'charming hand-drawn stick figure character illustration on notebook paper, expressive minimalist stickman cartoon with colorful outfit accents',
-    chibi: 'adorable super-deformed chibi anime sticker illustration, big sparkling eyes, cute round proportions, bold white die-cut outline',
-    pixel_art: 'crisp 16-bit retro JRPG pixel art character portrait, clean pixel clusters, dithering shading, nostalgic console RPG aesthetic',
-    ink_wash: 'traditional East Asian gufeng ink wash watercolor illustration on rice paper, delicate brushwork, ethereal atmosphere',
-    fantasy_oil: 'masterpiece fantasy digital oil painting, rich painterly lighting, dramatic chiaroscuro, artstation quality',
+    anime:
+      'authentic hand-drawn Japanese anime key-visual character illustration, clean G-pen ink lineart, classic 2D studio cel shading, natural manga anatomy, not glossy 3D AI plastic look',
+    manga:
+      'authentic traditional hand-drawn Japanese black and white ink manga character art, crisp G-pen ink linework on white paper, subtle screentone shading, classic Shonen/Shojo manga book page aesthetic, zero 3D glossy AI rendering',
+    animation_2d:
+      'clean hand-drawn 2D TV animation character design sheet, expressive bold 2D ink outlines, flat vibrant cel-shaded colors, classic hand-animated film look, not 3D CGI',
+    style_3d:
+      'stylized 3D animated movie character render, soft sculptural lighting, clean studio rim light, Pixar and Blender 3D aesthetic',
+    stickman:
+      'charming hand-drawn stick figure character illustration on grid notebook paper, expressive minimalist 2D stickman animation style',
+    chibi:
+      'hand-drawn Japanese kawaii chibi anime character illustration, clean 2D ink outlines, adorable compact proportions, flat cel colors',
+    pixel_art:
+      'crisp 16-bit retro JRPG pixel art character portrait, clean hand-placed pixel clusters, classic console RPG portrait frame',
+    ink_wash:
+      'traditional East Asian hand-painted ink wash watercolor character illustration on rice paper, delicate calligraphy brushwork',
+    fantasy_oil:
+      'classic traditional hand-painted fantasy book cover oil illustration, visible painterly brushwork, dramatic lighting',
   };
 
   const genderAge: Record<Gender, Record<AgeGroup, string>> = {

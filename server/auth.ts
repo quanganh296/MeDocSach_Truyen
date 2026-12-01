@@ -166,3 +166,4 @@ export function updateUserProfile(
   writeAuthStore(store);
   return toPublicUser(store.users[idx]);
 }
+

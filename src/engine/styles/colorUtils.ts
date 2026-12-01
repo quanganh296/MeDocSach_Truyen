@@ -76,3 +76,4 @@ export const ATMOSPHERE_PALETTES: Record<
   warm_studio: { top: '#2b211c', mid: '#4a372c', bot: '#7d5f4c', glow: '#fde68a', accent: '#f59e0b' },
   crimson_mist: { top: '#14060a', mid: '#3a0d17', bot: '#6e1624', glow: '#fda4af', accent: '#e11d48' },
 };
+

@@ -9,7 +9,8 @@ interface Props {
 }
 
 export const StickmanPortrait: React.FC<Props> = ({ traits, className = '', svgRef }) => {
-  const uid = useId().replace(/:/g, '');
+  const reactUid = useId().replace(/:/g, '');
+  const uid = `${reactUid}_stick_${traits.seed}`;
   const ink = '#1c1917';
   const bg = ATMOSPHERE_PALETTES[traits.atmosphere];
   const eyeL = traits.eyeColor;
@@ -171,14 +172,16 @@ export const StickmanPortrait: React.FC<Props> = ({ traits, className = '', svgR
           </g>
         ) : (
           <g>
-            <path d={`M 266 ${topY} L 334 ${topY} L 340 ${topY + 150} L 260 ${topY + 150} Z`} fill={outfit} />
+            {/* Classic slim stickman with open fluttering jacket/collar & tie instead of bulky black box */}
+            <path d={`M 278 ${topY} L 258 ${topY + 148} L 284 ${topY + 142} L 296 ${topY + 12} Z`} fill={outfit} />
+            <path d={`M 322 ${topY} L 342 ${topY + 148} L 316 ${topY + 142} L 304 ${topY + 12} Z`} fill={outfit} />
             {(traits.outfitStyle === 'modern_suit' || traits.outfitStyle === 'school_uniform') && (
-              <polygon points={`292,${topY + 6} 308,${topY + 6} 314,${topY + 95} 300,${topY + 112} 286,${topY + 95}`} fill={accent} strokeWidth="3.5" />
+              <polygon points={`294,${topY + 4} 306,${topY + 4} 310,${topY + 86} 300,${topY + 100} 290,${topY + 86}`} fill={accent} strokeWidth="3" />
             )}
             {traits.outfitStyle === 'cyberpunk_jacket' && (
               <>
-                <line x1="276" y1={topY + 12} x2="276" y2={topY + 140} stroke={accent} strokeWidth="6" />
-                <line x1="324" y1={topY + 12} x2="324" y2={topY + 140} stroke={accent} strokeWidth="6" />
+                <line x1="274" y1={topY + 14} x2="268" y2={topY + 136} stroke={accent} strokeWidth="5" />
+                <line x1="326" y1={topY + 14} x2="332" y2={topY + 136} stroke={accent} strokeWidth="5" />
               </>
             )}
           </g>
@@ -475,3 +478,4 @@ export const StickmanPortrait: React.FC<Props> = ({ traits, className = '', svgR
     </svg>
   );
 };
+
